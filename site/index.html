@@ -1,0 +1,1936 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NetLens — macOS 原生双路径网络诊断、Wi-Fi 信道优化与多 VPS 基准测试</title>
+  <meta name="description" content="专为 macOS 打造的双路径网络诊断、CoreWLAN 频谱优化、隐私泄漏审计与多 VPS 直连基准测试工具。无需关闭代理即可通过 IP_BOUND_IF 直测物理宽带。" />
+  <link rel="icon" type="image/png" href="/assets/icon.png" />
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b0d12;
+      --bg-elevated: #12151e;
+      --card-bg: rgba(255, 255, 255, 0.036);
+      --card-bg-hover: rgba(255, 255, 255, 0.058);
+      --surface-nested: rgba(255, 255, 255, 0.028);
+      --surface-control: rgba(255, 255, 255, 0.07);
+      --surface-control-hover: rgba(255, 255, 255, 0.12);
+      --surface-elevated: rgba(20, 23, 32, 0.94);
+      --nav-bg: rgba(11, 13, 18, 0.78);
+      --window-bg: rgba(16, 18, 24, 0.92);
+      --sidebar-bg: rgba(255, 255, 255, 0.022);
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.14);
+      --inset-highlight: rgba(255, 255, 255, 0.055);
+      --text: #f2f4f8;
+      --text-secondary: rgba(255, 255, 255, 0.68);
+      --text-muted: rgba(255, 255, 255, 0.44);
+      --accent: #3b82f6;
+      --accent-text: #60a5fa;
+      --accent-soft: rgba(59, 130, 246, 0.16);
+      --cyan: #38bdf8;
+      --cyan-soft: rgba(56, 189, 248, 0.14);
+      --ok: #22c55e;
+      --ok-soft: rgba(34, 197, 94, 0.14);
+      --warn: #f59e0b;
+      --warn-soft: rgba(245, 158, 11, 0.16);
+      --danger: #ef4444;
+      --danger-soft: rgba(239, 68, 68, 0.15);
+      --purple: #a78bfa;
+      --purple-soft: rgba(167, 139, 250, 0.15);
+      --shadow-lg: 0 28px 80px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.07);
+      --mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+    }
+
+    html[data-theme="light"] {
+      color-scheme: light;
+      --bg: #f4f6fb;
+      --bg-elevated: #ffffff;
+      --card-bg: rgba(255, 255, 255, 0.85);
+      --card-bg-hover: rgba(255, 255, 255, 0.98);
+      --surface-nested: rgba(15, 23, 42, 0.036);
+      --surface-control: rgba(15, 23, 42, 0.055);
+      --surface-control-hover: rgba(15, 23, 42, 0.095);
+      --surface-elevated: rgba(255, 255, 255, 0.96);
+      --nav-bg: rgba(244, 246, 251, 0.82);
+      --window-bg: rgba(255, 255, 255, 0.92);
+      --sidebar-bg: rgba(15, 23, 42, 0.03);
+      --border: rgba(15, 23, 42, 0.085);
+      --border-strong: rgba(15, 23, 42, 0.15);
+      --inset-highlight: rgba(255, 255, 255, 0.9);
+      --text: #111827;
+      --text-secondary: #4b5563;
+      --text-muted: #6b7280;
+      --accent: #2563eb;
+      --accent-text: #2563eb;
+      --accent-soft: rgba(37, 99, 235, 0.10);
+      --cyan: #0284c7;
+      --cyan-soft: rgba(2, 132, 199, 0.10);
+      --ok: #059669;
+      --ok-soft: rgba(5, 150, 105, 0.10);
+      --warn: #d97706;
+      --warn-soft: rgba(217, 119, 6, 0.12);
+      --danger: #dc2626;
+      --danger-soft: rgba(220, 38, 38, 0.10);
+      --purple: #7c3aed;
+      --purple-soft: rgba(124, 58, 237, 0.10);
+      --shadow-lg: 0 24px 64px rgba(15, 23, 42, 0.12), 0 0 0 1px rgba(15, 23, 42, 0.07);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 15px;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    .mono {
+      font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Atmospheric radial glow */
+    .ambient-bg {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: -1;
+      background:
+        radial-gradient(920px 520px at 50% -80px, rgba(59, 130, 246, 0.18), transparent 68%),
+        radial-gradient(640px 420px at 84% 12%, rgba(56, 189, 248, 0.10), transparent 65%),
+        radial-gradient(560px 380px at 14% 24%, rgba(34, 197, 94, 0.07), transparent 65%);
+    }
+
+    html[data-theme="light"] .ambient-bg {
+      background:
+        radial-gradient(920px 520px at 50% -80px, rgba(37, 99, 235, 0.12), transparent 68%),
+        radial-gradient(640px 420px at 84% 12%, rgba(2, 132, 199, 0.08), transparent 65%),
+        radial-gradient(560px 380px at 14% 24%, rgba(5, 150, 105, 0.05), transparent 65%);
+    }
+
+    .container {
+      width: 100%;
+      max-width: 1140px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Sticky Navbar */
+    .navbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      backdrop-filter: blur(18px) saturate(160%);
+      -webkit-backdrop-filter: blur(18px) saturate(160%);
+      background: var(--nav-bg);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .navbar-inner {
+      height: 64px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 16px;
+      letter-spacing: -0.02em;
+      flex-shrink: 0;
+    }
+
+    .brand img {
+      width: 30px;
+      height: 30px;
+      border-radius: 7px;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      color: var(--text-secondary);
+      font-size: 13.5px;
+      font-weight: 500;
+    }
+
+    .nav-links a:hover {
+      color: var(--text);
+    }
+
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      border-radius: 10px;
+      padding: 9px 16px;
+      font-size: 13.5px;
+      font-weight: 600;
+      font-family: var(--sans);
+      cursor: pointer;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-control);
+      color: var(--text);
+      transition: background 0.16s ease, border-color 0.16s ease, transform 0.16s ease, opacity 0.16s ease;
+      white-space: nowrap;
+    }
+
+    .btn:hover {
+      background: var(--surface-control-hover);
+      transform: translateY(-1px);
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, #2563eb, #3b82f6);
+      border-color: rgba(255, 255, 255, 0.16);
+      color: #fff;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 8px 24px rgba(37, 99, 235, 0.28);
+    }
+
+    .btn-primary:hover {
+      background: linear-gradient(135deg, #1d4ed8, #2563eb);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 10px 28px rgba(37, 99, 235, 0.36);
+    }
+
+    .btn-lg {
+      padding: 12px 22px;
+      font-size: 14.5px;
+      border-radius: 12px;
+    }
+
+    .btn-sm {
+      padding: 6px 12px;
+      font-size: 12.5px;
+      border-radius: 8px;
+    }
+
+    .icon-btn {
+      width: 34px;
+      height: 34px;
+      padding: 0;
+      border-radius: 9px;
+      display: grid;
+      place-items: center;
+      border: 1px solid var(--border);
+      background: var(--surface-control);
+      color: var(--text-secondary);
+      cursor: pointer;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+
+    .icon-btn:hover {
+      background: var(--surface-control-hover);
+      color: var(--text);
+    }
+
+    /* Hero */
+    .hero {
+      padding: 68px 0 42px;
+      text-align: center;
+    }
+
+    .hero-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      border: 1px solid rgba(59, 130, 246, 0.26);
+      color: var(--accent-text);
+      font-size: 12.5px;
+      font-weight: 600;
+      margin-bottom: 22px;
+    }
+
+    .hero-badge .pulse-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--ok);
+      box-shadow: 0 0 10px rgba(34, 197, 94, 0.8);
+    }
+
+    .hero h1 {
+      margin: 0 auto 18px;
+      max-width: 760px;
+      font-size: clamp(34px, 5.2vw, 56px);
+      font-weight: 780;
+      letter-spacing: -0.035em;
+      line-height: 1.12;
+      background: linear-gradient(180deg, var(--text) 35%, var(--text-secondary) 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .hero p.lead {
+      margin: 0 auto 30px;
+      max-width: 720px;
+      font-size: clamp(15px, 2vw, 17.5px);
+      color: var(--text-secondary);
+      line-height: 1.7;
+    }
+
+    .hero p.lead code {
+      font-family: var(--mono);
+      font-size: 0.9em;
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: var(--surface-control);
+      color: var(--cyan);
+      border: 1px solid var(--border);
+    }
+
+    .hero-cta {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 28px;
+    }
+
+    .hero-metrics {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 10px 20px;
+      color: var(--text-muted);
+      font-size: 12.5px;
+    }
+
+    .hero-metric {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+    }
+
+    .hero-metric strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    /* Section Headings */
+    section {
+      padding: 56px 0;
+    }
+
+    .section-head {
+      text-align: center;
+      max-width: 680px;
+      margin: 0 auto 36px;
+    }
+
+    .section-kicker {
+      font-size: 12px;
+      font-weight: 650;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--accent-text);
+      margin-bottom: 8px;
+    }
+
+    .section-title {
+      margin: 0 0 10px;
+      font-size: clamp(24px, 3.2vw, 34px);
+      font-weight: 730;
+      letter-spacing: -0.025em;
+      line-height: 1.2;
+    }
+
+    .section-desc {
+      margin: 0;
+      color: var(--text-secondary);
+      font-size: 15px;
+    }
+
+    /* Interactive App Window Showcase */
+    .app-frame {
+      border-radius: 18px;
+      background: var(--window-bg);
+      border: 1px solid var(--border-strong);
+      box-shadow: var(--shadow-lg);
+      overflow: hidden;
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
+    }
+
+    .app-shell {
+      display: grid;
+      grid-template-columns: 204px minmax(0, 1fr);
+      min-height: 550px;
+    }
+
+    .app-sidebar {
+      background: var(--sidebar-bg);
+      border-right: 1px solid var(--border);
+      padding: 16px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .traffic-lights {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 2px 6px 6px;
+    }
+
+    .tl {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+    .tl-red { background: #ff5f57; }
+    .tl-yellow { background: #febc2e; }
+    .tl-green { background: #28c840; }
+
+    .app-brand-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 4px 8px 8px;
+    }
+
+    .app-brand-row img {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+    }
+
+    .app-brand-title {
+      font-size: 14px;
+      font-weight: 700;
+      line-height: 1.2;
+    }
+
+    .app-brand-sub {
+      font-size: 11px;
+      color: var(--ok);
+      font-weight: 500;
+    }
+
+    .app-nav {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .app-nav-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 9px 11px;
+      border-radius: 9px;
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: var(--sans);
+      font-size: 12.5px;
+      font-weight: 550;
+      cursor: pointer;
+      text-align: left;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+
+    .app-nav-btn:hover {
+      background: var(--surface-control);
+      color: var(--text);
+    }
+
+    .app-nav-btn.active {
+      background: var(--accent-soft);
+      color: var(--accent-text);
+      font-weight: 600;
+      box-shadow: inset 0 1px 0 var(--inset-highlight);
+    }
+
+    .app-sidebar-foot {
+      margin-top: auto;
+      padding: 10px 8px 2px;
+      border-top: 1px solid var(--border);
+      font-size: 11px;
+      color: var(--text-muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .app-main {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .app-topbar {
+      padding: 14px 20px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .app-topbar-title {
+      font-size: 16px;
+      font-weight: 680;
+      letter-spacing: -0.01em;
+    }
+
+    .app-topbar-sub {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-left: 10px;
+    }
+
+    .mode-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 12px;
+      border-radius: 9px;
+      background: var(--warn-soft);
+      border: 1px solid rgba(245, 158, 11, 0.25);
+      color: var(--warn);
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+
+    .mode-pill .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--warn);
+      box-shadow: 0 0 8px rgba(245, 158, 11, 0.7);
+    }
+
+    .app-content {
+      padding: 18px 20px 22px;
+      flex: 1;
+    }
+
+    .tab-panel {
+      display: none;
+    }
+
+    .tab-panel.active {
+      display: block;
+      animation: fadeSlide 0.22s ease;
+    }
+
+    @keyframes fadeSlide {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Preview internal UI widgets */
+    .preview-kpi-grid {
+      display: grid;
+      grid-template-columns: 190px repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    .score-hero-card,
+    .subscore-card,
+    .inner-card {
+      background: var(--surface-nested);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 13px 14px;
+    }
+
+    .score-hero-card {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      background: linear-gradient(145deg, rgba(34, 197, 94, 0.10), rgba(59, 130, 246, 0.06));
+      border-color: rgba(34, 197, 94, 0.25);
+    }
+
+    .score-big {
+      font-size: 32px;
+      font-weight: 760;
+      line-height: 1.05;
+      color: var(--ok);
+      letter-spacing: -0.03em;
+    }
+
+    .score-big span {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-muted);
+      margin-left: 3px;
+    }
+
+    .subscore-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 6px;
+    }
+
+    .subscore-name {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .subscore-val {
+      font-size: 18px;
+      font-weight: 700;
+    }
+
+    .subscore-meta {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .pill-ok { color: var(--ok); }
+    .pill-warn { color: var(--warn); }
+    .pill-cyan { color: var(--cyan); }
+    .pill-purple { color: var(--purple); }
+
+    .svg-box {
+      background: var(--surface-nested);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      overflow-x: auto;
+    }
+
+    .band-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+
+    .seg-control {
+      display: inline-flex;
+      padding: 3px;
+      border-radius: 9px;
+      background: var(--surface-control);
+      border: 1px solid var(--border);
+      gap: 3px;
+    }
+
+    .seg-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      padding: 5px 12px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      font-family: var(--sans);
+      cursor: pointer;
+    }
+
+    .seg-btn.active {
+      background: var(--accent);
+      color: #fff;
+    }
+
+    .rec-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 12px 15px;
+      border-radius: 11px;
+      margin-top: 12px;
+      background: linear-gradient(135deg, rgba(34, 197, 94, 0.11), rgba(56, 189, 248, 0.08));
+      border: 1px solid rgba(34, 197, 94, 0.25);
+    }
+
+    .rec-banner strong {
+      font-size: 13px;
+      color: var(--text);
+    }
+
+    .rec-banner span {
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    /* VPS table */
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--surface-nested);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+
+    th, td {
+      padding: 10px 12px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    th {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-muted);
+      background: var(--card-bg);
+    }
+
+    tr:last-child td { border-bottom: none; }
+
+    .grade-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 28px;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-weight: 700;
+      font-size: 11.5px;
+    }
+
+    .grade-aplus { background: var(--ok-soft); color: var(--ok); }
+    .grade-a { background: var(--cyan-soft); color: var(--cyan); }
+    .grade-b { background: var(--warn-soft); color: var(--warn); }
+
+    .bar-track {
+      height: 7px;
+      border-radius: 999px;
+      background: var(--surface-control);
+      overflow: hidden;
+      margin-top: 6px;
+    }
+
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+    }
+
+    .vps-bars {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 12px;
+    }
+
+    /* Privacy Leak Cards */
+    .leak-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .leak-card {
+      background: var(--surface-nested);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 15px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .leak-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .status-tag {
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 650;
+    }
+
+    .status-tag.ok { background: var(--ok-soft); color: var(--ok); }
+    .status-tag.warn { background: var(--warn-soft); color: var(--warn); }
+
+    .leak-detail {
+      font-size: 12px;
+      color: var(--text-secondary);
+      line-height: 1.55;
+    }
+
+    .leak-kv {
+      margin-top: auto;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+      font-size: 11.5px;
+      color: var(--text-muted);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    /* Features Grid */
+    .features-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .feature-card {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 15px;
+      padding: 22px;
+      box-shadow: inset 0 1px 0 var(--inset-highlight);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      transition: border-color 0.18s ease, background 0.18s ease, transform 0.18s ease;
+    }
+
+    .feature-card:hover {
+      background: var(--card-bg-hover);
+      border-color: var(--border-strong);
+      transform: translateY(-2px);
+    }
+
+    .feature-card.span-3 {
+      grid-column: span 3;
+      flex-direction: row;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+    }
+
+    .feature-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: 11px;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .fi-blue { background: var(--accent-soft); color: var(--accent-text); }
+    .fi-cyan { background: var(--cyan-soft); color: var(--cyan); }
+    .fi-purple { background: var(--purple-soft); color: var(--purple); }
+    .fi-ok { background: var(--ok-soft); color: var(--ok); }
+    .fi-warn { background: var(--warn-soft); color: var(--warn); }
+
+    .feature-card h3 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 660;
+      letter-spacing: -0.01em;
+    }
+
+    .feature-card p {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--text-secondary);
+      line-height: 1.65;
+    }
+
+    .feature-tags {
+      margin-top: auto;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .mini-tag {
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: var(--surface-control);
+      color: var(--text-secondary);
+      border: 1px solid var(--border);
+    }
+
+    /* Architecture */
+    .arch-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .arch-card {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 15px;
+      padding: 22px;
+      box-shadow: inset 0 1px 0 var(--inset-highlight);
+    }
+
+    .arch-layer {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--cyan);
+      margin-bottom: 6px;
+    }
+
+    .arch-card h3 {
+      margin: 0 0 8px;
+      font-size: 17px;
+      font-weight: 680;
+    }
+
+    .arch-card p {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--text-secondary);
+      line-height: 1.65;
+    }
+
+    .privacy-banner {
+      margin-top: 16px;
+      padding: 18px 22px;
+      border-radius: 14px;
+      background: var(--card-bg);
+      border: 1px solid rgba(34, 197, 94, 0.24);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .privacy-banner-text strong {
+      display: block;
+      font-size: 15px;
+      margin-bottom: 3px;
+    }
+
+    .privacy-banner-text span {
+      font-size: 13.5px;
+      color: var(--text-secondary);
+    }
+
+    /* Download Section */
+    .download-box {
+      background: linear-gradient(155deg, rgba(37, 99, 235, 0.14), rgba(56, 189, 248, 0.06) 55%, var(--card-bg));
+      border: 1px solid var(--border-strong);
+      border-radius: 20px;
+      padding: 34px 32px;
+      display: grid;
+      grid-template-columns: 1.15fr 1fr;
+      gap: 28px;
+      align-items: start;
+      box-shadow: var(--shadow-lg);
+    }
+
+    .download-box h2 {
+      margin: 0 0 10px;
+      font-size: clamp(24px, 3vw, 30px);
+      font-weight: 740;
+      letter-spacing: -0.025em;
+    }
+
+    .download-meta {
+      color: var(--text-secondary);
+      font-size: 14px;
+      margin-bottom: 22px;
+    }
+
+    .checksum-box {
+      margin-top: 18px;
+      padding: 12px 14px;
+      border-radius: 11px;
+      background: var(--surface-nested);
+      border: 1px solid var(--border);
+    }
+
+    .checksum-label {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      margin-bottom: 4px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .code-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--text);
+      word-break: break-all;
+    }
+
+    .copy-btn {
+      border: 1px solid var(--border-strong);
+      background: var(--surface-control);
+      color: var(--text-secondary);
+      border-radius: 7px;
+      padding: 4px 10px;
+      font-size: 11.5px;
+      font-family: var(--sans);
+      font-weight: 600;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .copy-btn:hover {
+      background: var(--surface-control-hover);
+      color: var(--text);
+    }
+
+    .install-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .code-card {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      padding: 15px 16px;
+    }
+
+    .code-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .code-card p {
+      margin: 0 0 10px;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      line-height: 1.55;
+    }
+
+    pre.cmd {
+      margin: 0;
+      padding: 10px 12px;
+      border-radius: 9px;
+      background: rgba(0, 0, 0, 0.28);
+      border: 1px solid var(--border);
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.6;
+      color: var(--cyan);
+      overflow-x: auto;
+    }
+
+    html[data-theme="light"] pre.cmd {
+      background: rgba(15, 23, 42, 0.06);
+      color: #0369a1;
+    }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 28px 0 40px;
+      margin-top: 32px;
+      color: var(--text-muted);
+      font-size: 13px;
+    }
+
+    .footer-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .footer-links {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+    }
+
+    .footer-links a:hover {
+      color: var(--text);
+    }
+
+    /* Responsive */
+    @media (max-width: 980px) {
+      .app-shell {
+        grid-template-columns: 1fr;
+      }
+      .app-sidebar {
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+      }
+      .app-nav {
+        flex-direction: row;
+        flex-wrap: wrap;
+      }
+      .app-nav-btn {
+        width: auto;
+      }
+      .app-sidebar-foot {
+        display: none;
+      }
+      .preview-kpi-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .score-hero-card {
+        grid-column: span 2;
+      }
+      .features-grid,
+      .arch-grid,
+      .leak-grid,
+      .vps-bars,
+      .download-box {
+        grid-template-columns: 1fr;
+      }
+      .feature-card.span-3 {
+        grid-column: span 1;
+        flex-direction: column;
+        align-items: flex-start;
+      }
+    }
+
+    @media (max-width: 720px) {
+      .nav-links {
+        display: none;
+      }
+      .hero {
+        padding: 46px 0 28px;
+      }
+      .download-box {
+        padding: 22px 18px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="ambient-bg" aria-hidden="true"></div>
+
+  <!-- Sticky Navbar -->
+  <header class="navbar">
+    <div class="container navbar-inner">
+      <a class="brand" href="#">
+        <img src="/assets/icon.png" alt="NetLens Logo" />
+        <span>NetLens</span>
+      </a>
+      <nav class="nav-links" aria-label="主导航">
+        <a href="#preview">交互预览</a>
+        <a href="#features">核心能力</a>
+        <a href="#architecture">技术架构</a>
+        <a href="#download">下载安装</a>
+      </nav>
+      <div class="nav-actions">
+        <a class="btn btn-sm" href="https://github.com/Ella668/netlens" target="_blank" rel="noopener">GitHub</a>
+        <button class="icon-btn" id="theme-toggle" type="button" title="切换深色 / 浅色外观" aria-label="切换主题">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+        </button>
+        <a class="btn btn-primary btn-sm" href="/downloads/netlens-1.0.0-arm64.dmg">下载 v1.0.0</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero Section -->
+    <section class="hero">
+      <div class="container">
+        <div class="hero-badge">
+          <span class="pulse-dot"></span>
+          <span>macOS 14+ 原生桌面应用 · Apple Silicon · 开源免费</span>
+        </div>
+        <h1>看清每一跳网络真相</h1>
+        <p class="lead">
+          专为 macOS 打造的双路径网络诊断、CoreWLAN 频谱优化、隐私泄漏审计与多 VPS 直连基准测试工具。
+          无需关闭代理即可通过 <code>IP_BOUND_IF</code> 直测物理宽带，秒级定位 Wi-Fi、网关、ISP 与代理瓶颈。
+        </p>
+        <div class="hero-cta">
+          <a class="btn btn-primary btn-lg" href="/downloads/netlens-1.0.0-arm64.dmg">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            下载 macOS 版 (v1.0.0 · 5.3 MB)
+          </a>
+          <a class="btn btn-lg" href="#preview">在线交互预览</a>
+          <a class="btn btn-lg" href="https://github.com/Ella668/netlens" target="_blank" rel="noopener">GitHub 源码</a>
+        </div>
+        <div class="hero-metrics">
+          <div class="hero-metric"><strong>5.3 MB</strong> 极致轻巧</div>
+          <div class="hero-metric"><strong>&lt; 64 MB</strong> 内存上限</div>
+          <div class="hero-metric"><strong>IP_BOUND_IF</strong> 物理旁路</div>
+          <div class="hero-metric"><strong>100%</strong> 本地运行</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive App Showcase -->
+    <section id="preview">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Interactive Preview</div>
+          <h2 class="section-title">真实工作流交互预览</h2>
+          <p class="section-desc">点击下方侧边栏标签，体验 NetLens 如何在单一原生窗口中呈现双路径拓扑、Wi-Fi 频谱、多 VPS 基准与泄漏审计。</p>
+        </div>
+
+        <div class="app-frame">
+          <div class="app-shell">
+            <!-- Frosted Sidebar -->
+            <aside class="app-sidebar">
+              <div class="traffic-lights" aria-hidden="true">
+                <span class="tl tl-red"></span>
+                <span class="tl tl-yellow"></span>
+                <span class="tl tl-green"></span>
+              </div>
+              <div class="app-brand-row">
+                <img src="/assets/icon.png" alt="NetLens" />
+                <div>
+                  <div class="app-brand-title">NetLens</div>
+                  <div class="app-brand-sub">健康评分 · 94 分</div>
+                </div>
+              </div>
+              <div class="app-nav" role="tablist" aria-label="功能预览切换">
+                <button class="app-nav-btn active" type="button" data-preview-tab="overview">
+                  <span>诊断总览</span>
+                </button>
+                <button class="app-nav-btn" type="button" data-preview-tab="wifi">
+                  <span>Wi-Fi 信道频谱</span>
+                </button>
+                <button class="app-nav-btn" type="button" data-preview-tab="vps">
+                  <span>多 VPS 直连对比</span>
+                </button>
+                <button class="app-nav-btn" type="button" data-preview-tab="privacy">
+                  <span>隐私与泄漏检测</span>
+                </button>
+              </div>
+              <div class="app-sidebar-foot">
+                <span>macOS 14+ arm64</span>
+                <span class="mono">v1.0.0</span>
+              </div>
+            </aside>
+
+            <!-- Main Window Area -->
+            <div class="app-main">
+              <header class="app-topbar">
+                <div>
+                  <span class="app-topbar-title" id="preview-title">诊断总览</span>
+                  <span class="app-topbar-sub" id="preview-sub">5GHz Ch 149 · 物理接口 en0 (IP_BOUND_IF)</span>
+                </div>
+                <div class="mode-pill">
+                  <span class="dot"></span>
+                  <span>TUN + 系统代理 · 双路径已就绪</span>
+                </div>
+              </header>
+
+              <div class="app-content">
+                <!-- Tab 1: Overview & 5-Hop Topology -->
+                <div class="tab-panel active" id="panel-overview">
+                  <div class="preview-kpi-grid">
+                    <div class="score-hero-card">
+                      <div class="subscore-name">全局网络健康评分</div>
+                      <div class="score-big mono">94<span>分</span></div>
+                      <div class="subscore-meta pill-ok">物理链路优异 · 无丢包</div>
+                    </div>
+                    <div class="subscore-card">
+                      <div class="subscore-top">
+                        <span class="subscore-name">Wi-Fi 信号</span>
+                        <span class="subscore-val mono pill-ok">92</span>
+                      </div>
+                      <div class="subscore-meta">5GHz · -48 dBm · 80MHz</div>
+                    </div>
+                    <div class="subscore-card">
+                      <div class="subscore-top">
+                        <span class="subscore-name">本地网关</span>
+                        <span class="subscore-val mono pill-ok">98</span>
+                      </div>
+                      <div class="subscore-meta">1.8 ms · 抖动 0.4 ms</div>
+                    </div>
+                    <div class="subscore-card">
+                      <div class="subscore-top">
+                        <span class="subscore-name">物理宽带</span>
+                        <span class="subscore-val mono pill-cyan">95</span>
+                      </div>
+                      <div class="subscore-meta">18.4 ms · 0% 丢包 · 直连</div>
+                    </div>
+                    <div class="subscore-card">
+                      <div class="subscore-top">
+                        <span class="subscore-name">代理通道</span>
+                        <span class="subscore-val mono pill-purple">91</span>
+                      </div>
+                      <div class="subscore-meta">utun4 · 国际 138 ms (3/3)</div>
+                    </div>
+                  </div>
+
+                  <div class="svg-box">
+                    <svg viewBox="0 0 980 256" style="width:100%; min-width:740px; height:auto; display:block;" aria-label="5-Hop 双路径网络拓扑">
+                      <!-- Edges -->
+                      <line x1="162" y1="128" x2="268" y2="128" stroke="#22c55e" stroke-opacity="0.85" stroke-width="2" />
+                      <path d="M 414 112 C 464 112, 514 60, 574 60" fill="none" stroke="#22c55e" stroke-opacity="0.85" stroke-width="2" />
+                      <path d="M 414 144 C 464 144, 514 194, 574 194" fill="none" stroke="#a78bfa" stroke-opacity="0.85" stroke-width="2" />
+                      <line x1="740" y1="60" x2="810" y2="60" stroke="#22c55e" stroke-opacity="0.85" stroke-width="2" />
+                      <line x1="740" y1="194" x2="810" y2="194" stroke="#22c55e" stroke-opacity="0.85" stroke-width="2" />
+
+                      <!-- Edge Pills -->
+                      <g>
+                        <rect x="175" y="100" width="80" height="20" rx="10" fill="var(--surface-elevated)" stroke="#22c55e" stroke-opacity="0.38" stroke-width="1" />
+                        <text x="215" y="113.5" text-anchor="middle" font-size="10" font-weight="600" fill="#22c55e">1.8ms ICMP</text>
+                      </g>
+                      <g>
+                        <rect x="434" y="48" width="120" height="20" rx="10" fill="var(--surface-elevated)" stroke="#22c55e" stroke-opacity="0.38" stroke-width="1" />
+                        <text x="494" y="61.5" text-anchor="middle" font-size="10" font-weight="600" fill="#22c55e">IP_BOUND_IF 直测</text>
+                      </g>
+                      <g>
+                        <rect x="419" y="186" width="150" height="20" rx="10" fill="var(--surface-elevated)" stroke="#f59e0b" stroke-opacity="0.45" stroke-width="1" />
+                        <text x="494" y="199.5" text-anchor="middle" font-size="10" font-weight="600" fill="#f59e0b">假Ping 0.24ms · Fake-ICMP</text>
+                      </g>
+                      <g>
+                        <rect x="750" y="32" width="50" height="20" rx="10" fill="var(--surface-elevated)" stroke="#22c55e" stroke-opacity="0.38" stroke-width="1" />
+                        <text x="775" y="45.5" text-anchor="middle" font-size="10" font-weight="600" fill="#22c55e">21 ms</text>
+                      </g>
+
+                      <!-- Node 1: Mac -->
+                      <g transform="translate(12, 84)">
+                        <rect width="150" height="88" rx="12" fill="var(--card-bg)" stroke="var(--border-strong)" stroke-width="1" />
+                        <circle cx="136" cy="18" r="3.5" fill="#22c55e" />
+                        <text x="14" y="25" font-size="12" font-weight="650" fill="var(--text)">本机 Mac (en0)</text>
+                        <text x="14" y="47" font-size="11" fill="var(--text-secondary)" font-family="var(--mono)">192.168.50.108</text>
+                        <text x="14" y="68" font-size="10.5" fill="var(--accent-text)" font-weight="600">Ch 149 · -48 dBm</text>
+                      </g>
+
+                      <!-- Node 2: Router Gateway -->
+                      <g transform="translate(268, 84)">
+                        <rect width="146" height="88" rx="12" fill="var(--card-bg)" stroke="var(--border-strong)" stroke-width="1" />
+                        <circle cx="132" cy="18" r="3.5" fill="#22c55e" />
+                        <text x="14" y="25" font-size="12" font-weight="650" fill="var(--text)">路由器网关</text>
+                        <text x="14" y="47" font-size="11" fill="var(--text-secondary)" font-family="var(--mono)">192.168.50.1</text>
+                        <text x="14" y="68" font-size="10.5" fill="var(--text-muted)">DHCP: 223.5.5.5</text>
+                      </g>
+
+                      <!-- Node 3A: Physical ISP Direct -->
+                      <g transform="translate(574, 20)">
+                        <rect width="166" height="80" rx="12" fill="var(--card-bg)" stroke="var(--border-strong)" stroke-width="1" />
+                        <circle cx="152" cy="18" r="3.5" fill="#22c55e" />
+                        <text x="14" y="24" font-size="12" font-weight="650" fill="var(--text)">物理宽带直连</text>
+                        <text x="14" y="45" font-size="10.5" fill="#22c55e" font-weight="600">18.4 ms · 丢包 0%</text>
+                        <text x="14" y="64" font-size="10" fill="var(--text-muted)">真实 TTL 54 · 纯净物理通道</text>
+                      </g>
+
+                      <!-- Node 3B: Proxy / TUN -->
+                      <g transform="translate(574, 154)">
+                        <rect width="166" height="80" rx="12" fill="var(--card-bg)" stroke="var(--border-strong)" stroke-width="1" />
+                        <circle cx="152" cy="18" r="3.5" fill="#a78bfa" />
+                        <text x="14" y="24" font-size="12" font-weight="650" fill="var(--text)">TUN / 代理路径</text>
+                        <text x="14" y="45" font-size="10.5" fill="#a78bfa" font-weight="600">utun4 (MTU 1500)</text>
+                        <text x="14" y="64" font-size="10" fill="var(--text-muted)">Clash / Mihomo · 7890</text>
+                      </g>
+
+                      <!-- Node 4A: Domestic Target -->
+                      <g transform="translate(810, 20)">
+                        <rect width="156" height="80" rx="12" fill="var(--card-bg)" stroke="var(--border-strong)" stroke-width="1" />
+                        <circle cx="142" cy="18" r="3.5" fill="#22c55e" />
+                        <text x="14" y="24" font-size="12" font-weight="650" fill="var(--text)">国内公网直连</text>
+                        <text x="14" y="45" font-size="10.5" fill="#22c55e" font-weight="600">HTTPS 21 ms</text>
+                        <text x="14" y="64" font-size="10" fill="var(--text-muted)">DNS 最优: 223.5.5.5 (6ms)</text>
+                      </g>
+
+                      <!-- Node 4B: Global Target -->
+                      <g transform="translate(810, 154)">
+                        <rect width="156" height="80" rx="12" fill="var(--card-bg)" stroke="var(--border-strong)" stroke-width="1" />
+                        <circle cx="142" cy="18" r="3.5" fill="#22c55e" />
+                        <text x="14" y="24" font-size="12" font-weight="650" fill="var(--text)">国际分流出口</text>
+                        <text x="14" y="45" font-size="10.5" fill="#22c55e" font-weight="600">国际 138 ms (3/3)</text>
+                        <text x="14" y="64" font-size="10" fill="var(--text-muted)">国内分流 24 ms · 正常</text>
+                      </g>
+                    </svg>
+                  </div>
+                </div>
+
+                <!-- Tab 2: Wi-Fi Spectrum -->
+                <div class="tab-panel" id="panel-wifi">
+                  <div class="band-toolbar">
+                    <div class="seg-control" role="group" aria-label="频段切换">
+                      <button class="seg-btn active" type="button" data-band="5GHz">5 GHz 频段 (80MHz)</button>
+                      <button class="seg-btn" type="button" data-band="2.4GHz">2.4 GHz 频段 (20MHz)</button>
+                    </div>
+                    <div class="mono" style="font-size:12px; color:var(--text-secondary);" id="wifi-scan-meta">
+                      CoreWLAN 扫描周边 18 个热点 · 当前连接 HomeNet-5G (-48 dBm)
+                    </div>
+                  </div>
+
+                  <div class="svg-box" id="wifi-spectrum-container"></div>
+
+                  <div class="rec-banner" id="wifi-rec-banner">
+                    <div>
+                      <strong>建议优化：推荐切换至 Ch 149 · 80MHz · 同频干扰降低 68%</strong><br />
+                      <span>当前 Ch 36 存在 4 个同频高功率邻居热点 (-54 ~ -62 dBm)，UNII-3 频段 (149–165) 信道净空度最高。</span>
+                    </div>
+                    <span class="status-tag ok">置信度 96%</span>
+                  </div>
+                </div>
+
+                <!-- Tab 3: Multi-VPS Benchmark -->
+                <div class="tab-panel" id="panel-vps">
+                  <div class="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>节点名称</th>
+                          <th>Ping P50 / P95</th>
+                          <th>抖动 / 丢包</th>
+                          <th>TCP 建连</th>
+                          <th>单流下载</th>
+                          <th>4 并发下载</th>
+                          <th>CV% 波动</th>
+                          <th>稳定性评级</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          <td><strong>东京 CN2 GIA</strong> <span class="mono" style="color:var(--text-muted); font-size:11px;">(直连)</span></td>
+                          <td class="mono">42.3 / 46.1 ms</td>
+                          <td class="mono pill-ok">1.1 ms · 0.0%</td>
+                          <td class="mono">43.8 ms</td>
+                          <td class="mono"><strong>612 Mbps</strong></td>
+                          <td class="mono pill-ok"><strong>928 Mbps</strong></td>
+                          <td class="mono">3.4%</td>
+                          <td><span class="grade-badge grade-aplus">A+</span></td>
+                        </tr>
+                        <tr>
+                          <td><strong>香港 CMI</strong> <span class="mono" style="color:var(--text-muted); font-size:11px;">(直连)</span></td>
+                          <td class="mono">31.8 / 39.4 ms</td>
+                          <td class="mono pill-cyan">2.6 ms · 0.0%</td>
+                          <td class="mono">33.1 ms</td>
+                          <td class="mono"><strong>485 Mbps</strong></td>
+                          <td class="mono pill-cyan"><strong>790 Mbps</strong></td>
+                          <td class="mono">6.8%</td>
+                          <td><span class="grade-badge grade-a">A</span></td>
+                        </tr>
+                        <tr>
+                          <td><strong>新加坡直连</strong> <span class="mono" style="color:var(--text-muted); font-size:11px;">(普通线路)</span></td>
+                          <td class="mono">78.5 / 118.2 ms</td>
+                          <td class="mono pill-warn">11.4 ms · 1.7%</td>
+                          <td class="mono">81.9 ms</td>
+                          <td class="mono"><strong>194 Mbps</strong></td>
+                          <td class="mono pill-warn"><strong>342 Mbps</strong></td>
+                          <td class="mono">18.2%</td>
+                          <td><span class="grade-badge grade-b">B</span></td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div class="vps-bars">
+                    <div class="inner-card">
+                      <div class="subscore-top">
+                        <span class="subscore-name">东京 CN2 GIA · 4 并发</span>
+                        <span class="mono pill-ok" style="font-weight:700;">928 Mbps</span>
+                      </div>
+                      <div class="bar-track"><div class="bar-fill" style="width:94%; background:var(--ok);"></div></div>
+                    </div>
+                    <div class="inner-card">
+                      <div class="subscore-top">
+                        <span class="subscore-name">香港 CMI · 4 并发</span>
+                        <span class="mono pill-cyan" style="font-weight:700;">790 Mbps</span>
+                      </div>
+                      <div class="bar-track"><div class="bar-fill" style="width:80%; background:var(--cyan);"></div></div>
+                    </div>
+                    <div class="inner-card">
+                      <div class="subscore-top">
+                        <span class="subscore-name">新加坡直连 · 4 并发</span>
+                        <span class="mono pill-warn" style="font-weight:700;">342 Mbps</span>
+                      </div>
+                      <div class="bar-track"><div class="bar-fill" style="width:36%; background:var(--warn);"></div></div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Tab 4: Privacy & Leak Audit -->
+                <div class="tab-panel" id="panel-privacy">
+                  <div class="leak-grid">
+                    <div class="leak-card">
+                      <div class="leak-head">
+                        <strong>DNS 泄漏检测</strong>
+                        <span class="status-tag ok">无泄漏</span>
+                      </div>
+                      <div class="leak-detail">
+                        通过本地 Fake-IP / 加密 DOH 与直连分流比对，未发现境内外域名解析越界至非预期 ISP DNS 服务器。
+                      </div>
+                      <div class="leak-kv mono">
+                        <span>出口解析器: Cloudflare HKG / 223.5.5.5</span>
+                        <span>系统默认 DNS: 198.18.0.2 (TUN)</span>
+                      </div>
+                    </div>
+
+                    <div class="leak-card">
+                      <div class="leak-head">
+                        <strong>WebRTC / 原生 UDP STUN</strong>
+                        <span class="status-tag ok">已隔离</span>
+                      </div>
+                      <div class="leak-detail">
+                        浏览器 ICE 候选与 Go 原生 UDP STUN 双重探测均未暴露本地宽带公网 IPv4 地址，UDP 流量正常受控。
+                      </div>
+                      <div class="leak-kv mono">
+                        <span>STUN 反射 IP: 代理出口节点</span>
+                        <span>本地候选: 仅 mDNS / 内网保留段</span>
+                      </div>
+                    </div>
+
+                    <div class="leak-card">
+                      <div class="leak-head">
+                        <strong>IPv6 旁路穿透检测</strong>
+                        <span class="status-tag warn">需注意</span>
+                      </div>
+                      <div class="leak-detail">
+                        检测到本机物理网卡存在全局 IPv6 地址，而当前部分规则未接管 v6 出站；建议在代理工具中开启 IPv6 接管或禁用无效 v6。
+                      </div>
+                      <div class="leak-kv mono">
+                        <span>物理 v6: 2001:db8:3b1::/64 (已分配)</span>
+                        <span>代理接管: 部分规则直连旁路</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Core Features Grid -->
+    <section id="features">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Core Capabilities</div>
+          <h2 class="section-title">覆盖链路排障全周期的七大引擎</h2>
+          <p class="section-desc">从无线空口频谱、本地代理分流到跨境 VPS 真实吞吐，每一个模块都针对 macOS 网络栈深度打磨。</p>
+        </div>
+
+        <div class="features-grid">
+          <article class="feature-card">
+            <div class="feature-icon fi-blue">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
+            </div>
+            <h3>诊断总览与根因评分</h3>
+            <p>直观呈现 5-Hop 双路径网络拓扑，自动识别 Fake-ICMP 假 Ping 与多代理规则冲突，输出 0–100 综合健康评分与优先级明确的根因建议。</p>
+            <div class="feature-tags">
+              <span class="mini-tag">5-Hop 拓扑</span>
+              <span class="mini-tag">Fake-ICMP 识别</span>
+              <span class="mini-tag">根因定位</span>
+            </div>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon fi-cyan">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+            </div>
+            <h3>Wi-Fi 信道优化</h3>
+            <p>内置 Swift CoreWLAN 辅助进程，精准扫描 2.4GHz / 5GHz / 6GHz 周边热点信噪比与频谱拥挤度，支持 40/80/160MHz 频宽、DFS 与 Mesh 中继评估。</p>
+            <div class="feature-tags">
+              <span class="mini-tag">CoreWLAN</span>
+              <span class="mini-tag">频谱干扰图</span>
+              <span class="mini-tag">DFS / Mesh</span>
+            </div>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon fi-purple">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 17l6-6-6-6"/><path d="M12 19h8"/></svg>
+            </div>
+            <h3>代理与路由深度分析</h3>
+            <p>自动检测 TUN 虚拟网卡、系统 HTTP/HTTPS/SOCKS 代理与活跃代理客户端，支持通过物理网卡直测多家公共与 DHCP DNS 解析延迟对比。</p>
+            <div class="feature-tags">
+              <span class="mini-tag">TUN / 系统代理</span>
+              <span class="mini-tag">物理网卡 DNS 测速</span>
+            </div>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon fi-ok">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            </div>
+            <h3>隐私与泄漏检测</h3>
+            <p>一键并发运行 DNS 泄漏检查、浏览器 WebRTC + Go 原生 UDP STUN 探测与 IPv6 旁路检测，快速发现分流遗漏导致的真实 IP 暴露。</p>
+            <div class="feature-tags">
+              <span class="mini-tag">DNS 泄漏</span>
+              <span class="mini-tag">WebRTC / UDP STUN</span>
+              <span class="mini-tag">IPv6 旁路</span>
+            </div>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon fi-warn">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+            </div>
+            <h3>带宽、缓冲膨胀与多 VPS 测速</h3>
+            <p>集成 Apple networkQuality RPM 响应性与缓冲膨胀评级、IP_BOUND_IF 物理旁路测速，并支持 SSH 密钥/密码直连多台 VPS 评估延迟毛刺与单/多流吞吐。</p>
+            <div class="feature-tags">
+              <span class="mini-tag">networkQuality</span>
+              <span class="mini-tag">多 VPS 对比</span>
+              <span class="mini-tag">CV% 稳定性</span>
+            </div>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon fi-blue">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            </div>
+            <h3>深度链路实验室 (Lab)</h3>
+            <p>提供 1Hz 实时三路抖动波形、绕过代理的 MTR 逐跳追踪、Path MTU 黑洞探测、局域网 ARP 设备与厂商扫描、本机代理端口自动发现与并发测速。</p>
+            <div class="feature-tags">
+              <span class="mini-tag">1Hz 抖动波形</span>
+              <span class="mini-tag">MTR &amp; MTU</span>
+              <span class="mini-tag">ARP &amp; 端口测速</span>
+            </div>
+          </article>
+
+          <article class="feature-card span-3">
+            <div style="display:flex; align-items:flex-start; gap:16px;">
+              <div class="feature-icon fi-ok">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+              </div>
+              <div>
+                <h3>工具箱与优化前后快照对比</h3>
+                <p>内置安全网络清理动作，自动保留最近 5 次全面诊断快照用于调优前后效果对比，并支持通过菜单或快捷键 <span class="mono">Cmd+E</span> 一键复制或导出完整 Markdown 诊断报告。</p>
+              </div>
+            </div>
+            <div class="feature-tags" style="margin-top:0; flex-shrink:0;">
+              <span class="mini-tag">5 次历史快照</span>
+              <span class="mini-tag">一键安全清理</span>
+              <span class="mini-tag">Markdown 导出</span>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Architecture & Privacy -->
+    <section id="architecture">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">Architecture &amp; Privacy</div>
+          <h2 class="section-title">轻量原生架构，告别百兆臃肿桌面壳</h2>
+          <p class="section-desc">Go 并发网络引擎 + Swift 原生硬件探测 + MyGo 轻量级窗口框架，整包仅 5.3 MB。</p>
+        </div>
+
+        <div class="arch-grid">
+          <div class="arch-card">
+            <div class="arch-layer">CORE ENGINE</div>
+            <h3>Go 1.27 核心诊断引擎</h3>
+            <p>通过 Darwin <code>IP_BOUND_IF</code> 套接字选项将探测流量精准绑定至物理接口，结合并发 ICMP/HTTP/DNS 探测与 <code>golang.org/x/crypto/ssh</code> 实现低开销多 VPS 基准测试。</p>
+          </div>
+          <div class="arch-card">
+            <div class="arch-layer">NATIVE HELPER</div>
+            <h3>Swift CoreWLAN Helper</h3>
+            <p>编译原生 arm64 辅助工具调用 macOS <code>CoreWLAN</code> 框架，安全获取完整 SSID、BSSID、信道宽度、RSSI 与底噪，零误差还原周边无线频谱。</p>
+          </div>
+          <div class="arch-card">
+            <div class="arch-layer">DESKTOP SHELL</div>
+            <h3>MyGo 原生毛玻璃窗口</h3>
+            <p>基于 <code>github.com/egoist/mygo</code> 构建原生 macOS 标题栏与毛玻璃桌面体验，设置 64 MB Go 内存上限与主动 GC 回收，拒绝浏览器内核带来的高功耗。</p>
+          </div>
+        </div>
+
+        <div class="privacy-banner">
+          <div class="privacy-banner-text">
+            <strong>隐私承诺：100% 本地运行，零遥测、零云端上传</strong>
+            <span>NetLens 无需登录账号，不收集任何诊断结果或网络配置；多 VPS 测速中的 SSH 密码仅驻留于当前会话内存，绝不写入磁盘或持久化存储。</span>
+          </div>
+          <span class="status-tag ok">Open Source · 可自行审计源码</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Download & Quick Start -->
+    <section id="download">
+      <div class="container">
+        <div class="download-box">
+          <div>
+            <div class="section-kicker" style="text-align:left;">Download &amp; Install</div>
+            <h2>下载 NetLens v1.0.0</h2>
+            <p class="download-meta">
+              适用于 macOS 14.0 (Sonoma) 及以上版本 · Apple Silicon (arm64) 原生构建 · DMG 安装包仅 5.3 MB。
+            </p>
+            <div style="display:flex; gap:12px; flex-wrap:wrap;">
+              <a class="btn btn-primary btn-lg" href="/downloads/netlens-1.0.0-arm64.dmg">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="7 10 12 15 17 10"></polyline>
+                  <line x1="12" y1="15" x2="12" y2="3"></line>
+                </svg>
+                下载 netlens-1.0.0-arm64.dmg
+              </a>
+              <a class="btn btn-lg" href="https://github.com/Ella668/netlens" target="_blank" rel="noopener">查看 GitHub 仓库</a>
+            </div>
+
+            <div class="checksum-box">
+              <div class="checksum-label">
+                <span>SHA-256 校验值 (netlens-1.0.0-arm64.dmg)</span>
+                <button class="copy-btn" type="button" data-copy="d7b22f03e8909cc145e96d46290594818d339b2e8a4f458e9f5f82294e858311">复制校验值</button>
+              </div>
+              <div class="code-row">d7b22f03e8909cc145e96d46290594818d339b2e8a4f458e9f5f82294e858311</div>
+            </div>
+          </div>
+
+          <div class="install-panel">
+            <div class="code-card">
+              <div class="code-card-head">
+                <span>首次打开提示（Ad-hoc 签名说明）</span>
+                <button class="copy-btn" type="button" data-copy="xattr -cr /Applications/NetLens.app">复制命令</button>
+              </div>
+              <p>因开源版本采用本地 Ad-hoc 签名，若拖入「应用程序」后首次打开提示“无法验证开发者”，请在终端运行以下命令移除隔离属性：</p>
+              <pre class="cmd">xattr -cr /Applications/NetLens.app</pre>
+            </div>
+
+            <div class="code-card">
+              <div class="code-card-head">
+                <span>从源码自行编译（需 Go / Bun / Xcode CLT）</span>
+                <button class="copy-btn" type="button" data-copy="git clone https://github.com/Ella668/netlens.git && cd netlens && bun install && bun run build">复制命令</button>
+              </div>
+              <pre class="cmd">git clone https://github.com/Ella668/netlens.git
+cd netlens &amp;&amp; bun install &amp;&amp; bun run build</pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <div>© 2026 NetLens · macOS 原生网络诊断与多 VPS 基准工具</div>
+      <div class="footer-links">
+        <a href="#preview">交互预览</a>
+        <a href="#features">核心能力</a>
+        <a href="#download">下载 v1.0.0</a>
+        <a href="https://github.com/Ella668/netlens" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      // Theme switcher
+      const root = document.documentElement;
+      const themeBtn = document.getElementById("theme-toggle");
+      const savedTheme = localStorage.getItem("netlens.site.theme");
+      if (savedTheme === "light" || savedTheme === "dark") {
+        root.setAttribute("data-theme", savedTheme);
+      }
+      if (themeBtn) {
+        themeBtn.addEventListener("click", function () {
+          const next = root.getAttribute("data-theme") === "light" ? "dark" : "light";
+          root.setAttribute("data-theme", next);
+          localStorage.setItem("netlens.site.theme", next);
+        });
+      }
+
+      // Interactive Preview Tabs
+      const tabMeta = {
+        overview: { title: "诊断总览", sub: "5GHz Ch 149 · 物理接口 en0 (IP_BOUND_IF)" },
+        wifi: { title: "Wi-Fi 信道优化", sub: "CoreWLAN 实时周边热点扫描与信道拥挤度分析" },
+        vps: { title: "多 VPS 直连对比", sub: "IP_BOUND_IF 绕过代理直测 · 延迟毛刺与 SSH 多流吞吐" },
+        privacy: { title: "隐私与泄漏检测", sub: "DNS 解析链路、WebRTC / UDP STUN 与 IPv6 旁路审计" }
+      };
+
+      const navBtns = document.querySelectorAll("[data-preview-tab]");
+      const panels = document.querySelectorAll(".tab-panel");
+      const titleEl = document.getElementById("preview-title");
+      const subEl = document.getElementById("preview-sub");
+
+      navBtns.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          const tab = btn.getAttribute("data-preview-tab");
+          if (!tab) return;
+          navBtns.forEach(function (b) { b.classList.remove("active"); });
+          panels.forEach(function (p) { p.classList.remove("active"); });
+          btn.classList.add("active");
+          const target = document.getElementById("panel-" + tab);
+          if (target) target.classList.add("active");
+          if (titleEl && tabMeta[tab]) titleEl.textContent = tabMeta[tab].title;
+          if (subEl && tabMeta[tab]) subEl.textContent = tabMeta[tab].sub;
+        });
+      });
+
+      // Wi-Fi Spectrum Chart Generator (5GHz / 2.4GHz)
+      const spectrumData = {
+        "5GHz": {
+          meta: "CoreWLAN 扫描周边 18 个热点 · 当前连接 HomeNet-5G (-48 dBm)",
+          recTitle: "建议优化：推荐切换至 Ch 149 · 80MHz · 同频干扰降低 68%",
+          recDesc: "当前 Ch 36 存在 4 个同频高功率邻居热点 (-54 ~ -62 dBm)，UNII-3 频段 (149–165) 信道净空度最高。",
+          ticks: [
+            { x: 95, label: "36" }, { x: 165, label: "44" }, { x: 235, label: "52" },
+            { x: 305, label: "60" }, { x: 470, label: "149 ★" }, { x: 550, label: "153" },
+            { x: 630, label: "157" }, { x: 710, label: "161" }, { x: 785, label: "165" }
+          ],
+          curves: [
+            { cx: 130, w: 72, rssi: -54, color: "#f59e0b", label: "TP-LINK_5G (-54 dBm)" },
+            { cx: 165, w: 68, rssi: -61, color: "#ec4899", label: "CMCC-882A (-61 dBm)" },
+            { cx: 268, w: 65, rssi: -68, color: "#a78bfa", label: "Xiaomi_Mesh (-68 dBm)" },
+            { cx: 690, w: 58, rssi: -79, color: "#38bdf8", label: "Guest-5G (-79 dBm)" },
+            { cx: 510, w: 92, rssi: -48, color: "#22c55e", label: "HomeNet-5G (本机 -48 dBm)", current: true }
+          ]
+        },
+        "2.4GHz": {
+          meta: "CoreWLAN 扫描周边 24 个热点 · 2.4GHz 仅建议 20MHz 频宽 (1/6/11)",
+          recTitle: "建议优化：优先使用 Ch 11 · 20MHz · 避开 Ch 1 与 Ch 6 重度拥堵",
+          recDesc: "Ch 1 与 Ch 6 存在大量邻区路由器与 IoT 设备重叠干扰，切换到正交信道 Ch 11 可减少 52% 重传率。",
+          ticks: [
+            { x: 105, label: "1" }, { x: 185, label: "3" }, { x: 305, label: "5" },
+            { x: 385, label: "6" }, { x: 505, label: "8" }, { x: 625, label: "9" },
+            { x: 725, label: "11 ★" }, { x: 805, label: "13" }
+          ],
+          curves: [
+            { cx: 105, w: 85, rssi: -50, color: "#ef4444", label: "Neighbor-A (-50 dBm)" },
+            { cx: 185, w: 80, rssi: -59, color: "#f59e0b", label: "SmartHome (-59 dBm)" },
+            { cx: 385, w: 90, rssi: -53, color: "#ec4899", label: "ChinaNet-2.4G (-53 dBm)" },
+            { cx: 455, w: 78, rssi: -64, color: "#a78bfa", label: "Office-Guest (-64 dBm)" },
+            { cx: 725, w: 72, rssi: -47, color: "#22c55e", label: "HomeNet-2.4G (本机 -47 dBm)", current: true }
+          ]
+        }
+      };
+
+      function rssiToY(rssi) {
+        const minR = -95, maxR = -35, top = 28, bottom = 212;
+        const clamped = Math.max(minR, Math.min(maxR, rssi));
+        return bottom - ((clamped - minR) / (maxR - minR)) * (bottom - top);
+      }
+
+      function renderSpectrum(band) {
+        const box = document.getElementById("wifi-spectrum-container");
+        const metaEl = document.getElementById("wifi-scan-meta");
+        const recEl = document.getElementById("wifi-rec-banner");
+        const data = spectrumData[band];
+        if (!box || !data) return;
+
+        if (metaEl) metaEl.textContent = data.meta;
+        if (recEl) {
+          recEl.innerHTML =
+            '<div><strong>' + data.recTitle + '</strong><br/><span>' + data.recDesc + '</span></div>' +
+            '<span class="status-tag ok">置信度 96%</span>';
+        }
+
+        const gridLines = [-40, -55, -70, -85].map(function (dbm) {
+          const y = rssiToY(dbm).toFixed(1);
+          return (
+            '<line x1="54" y1="' + y + '" x2="848" y2="' + y + '" stroke="var(--border)" stroke-dasharray="3 4" />' +
+            '<text x="46" y="' + (Number(y) + 3.5).toFixed(1) + '" text-anchor="end" font-size="10" fill="var(--text-muted)" font-family="var(--mono)">' + dbm + '</text>'
+          );
+        }).join("");
+
+        const paths = data.curves.map(function (c) {
+          const base = 212;
+          const peak = rssiToY(c.rssi);
+          const x0 = c.cx - c.w;
+          const x1 = c.cx + c.w;
+          const ctrl = c.w * 0.45;
+          const d = [
+            "M", x0, base,
+            "C", (x0 + ctrl).toFixed(1), base + ",", (c.cx - ctrl).toFixed(1), peak.toFixed(1) + ",", c.cx, peak.toFixed(1),
+            "C", (c.cx + ctrl).toFixed(1), peak.toFixed(1) + ",", (x1 - ctrl).toFixed(1), base + ",", x1, base,
+            "Z"
+          ].join(" ");
+          const strokeW = c.current ? "2.4" : "1.6";
+          const fillOp = c.current ? "0.22" : "0.11";
+          return (
+            '<path d="' + d + '" fill="' + c.color + '" fill-opacity="' + fillOp + '" stroke="' + c.color + '" stroke-width="' + strokeW + '" />' +
+            '<text x="' + c.cx + '" y="' + (peak - 7).toFixed(1) + '" text-anchor="middle" font-size="10" font-weight="' + (c.current ? "700" : "550") + '" fill="' + c.color + '">' + c.label + '</text>'
+          );
+        }).join("");
+
+        const ticks = data.ticks.map(function (t) {
+          const isBest = t.label.indexOf("★") !== -1;
+          return (
+            '<line x1="' + t.x + '" y1="212" x2="' + t.x + '" y2="217" stroke="var(--border-strong)" />' +
+            '<text x="' + t.x + '" y="232" text-anchor="middle" font-size="11" font-weight="' + (isBest ? "700" : "500") + '" fill="' + (isBest ? "#22c55e" : "var(--text-secondary)") + '" font-family="var(--mono)">' + t.label + '</text>'
+          );
+        }).join("");
+
+        box.innerHTML =
+          '<svg viewBox="0 0 880 250" style="width:100%; min-width:680px; height:auto; display:block;" aria-label="Wi-Fi 频谱图">' +
+            gridLines +
+            '<line x1="54" y1="212" x2="848" y2="212" stroke="var(--border-strong)" stroke-width="1.2" />' +
+            paths +
+            ticks +
+            '<text x="14" y="20" font-size="10" fill="var(--text-muted)">RSSI (dBm)</text>' +
+          '</svg>';
+      }
+
+      renderSpectrum("5GHz");
+      document.querySelectorAll("[data-band]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          const band = btn.getAttribute("data-band");
+          if (!band) return;
+          document.querySelectorAll("[data-band]").forEach(function (b) { b.classList.remove("active"); });
+          btn.classList.add("active");
+          renderSpectrum(band);
+        });
+      });
+
+      // Copy buttons
+      document.querySelectorAll("[data-copy]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          const text = btn.getAttribute("data-copy");
+          if (!text || !navigator.clipboard) return;
+          const orig = btn.textContent;
+          navigator.clipboard.writeText(text).then(function () {
+            btn.textContent = "已复制";
+            setTimeout(function () { btn.textContent = orig; }, 1800);
+          });
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

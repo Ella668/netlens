@@ -52,6 +52,7 @@ export interface LabHandlers {
   onRemoveCustomPort: (idx: number) => void;
   onChangeTargetURL: (url: string) => void;
   onOpenLocalSettings: () => void;
+  onOpenGuard?: () => void;
 }
 
 function calcSeriesStats(samples: JitterSample[], getter: (s: JitterSample) => { ok: boolean; ms: number }) {
@@ -440,9 +441,12 @@ function renderLANSubView(container: HTMLElement, state: LabViewState, h: LabHan
           <h3 class="card-title">局域网活跃设备扫描与 ARP 冲突检测</h3>
           <p class="card-desc">探测同网段活跃终端数量与 MAC 地址，辅助排查多设备抢占带宽、随机 MAC 变化及 ARP 欺骗/网关 MAC 变更。</p>
         </div>
-        <button class="btn btn-primary btn-sm" id="btn-scan-lan" ${state.lanRunning ? "disabled" : ""}>
-          ${state.lanRunning ? "扫描子网中…" : "扫描局域网设备"}
-        </button>
+        <div style="display:flex;gap:8px;align-items:center;">
+          ${h.onOpenGuard ? `<button class="btn btn-sm" id="btn-lan-open-guard">隐藏设备排查 →</button>` : ""}
+          <button class="btn btn-primary btn-sm" id="btn-scan-lan" ${state.lanRunning ? "disabled" : ""}>
+            ${state.lanRunning ? "扫描子网中…" : "扫描局域网设备"}
+          </button>
+        </div>
       </div>
 
       ${
@@ -525,6 +529,7 @@ function renderLANSubView(container: HTMLElement, state: LabViewState, h: LabHan
 
   container.querySelector("#btn-scan-lan")?.addEventListener("click", h.onScanLAN);
   container.querySelector("#btn-open-local-net")?.addEventListener("click", h.onOpenLocalSettings);
+  container.querySelector("#btn-lan-open-guard")?.addEventListener("click", () => h.onOpenGuard?.());
 }
 
 function renderPortsSubView(container: HTMLElement, state: LabViewState, h: LabHandlers): void {

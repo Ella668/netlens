@@ -21,6 +21,10 @@ func ExecuteAction(ctx context.Context, actionID, param string) (ActionResult, e
 		return openRouterAdmin(ctx, param)
 	case "open_location_settings":
 		return openSystemSettings(ctx, "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices", "已打开系统「定位服务」设置")
+	case "open_bluetooth_settings":
+		return openSystemSettings(ctx, "x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth", "已打开系统「蓝牙权限」设置")
+	case "open_local_network_settings":
+		return openSystemSettings(ctx, "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork", "已打开系统「本地网络权限」设置")
 	case "open_proxy_settings":
 		return openSystemSettings(ctx, "x-apple.systempreferences:com.apple.Network-Settings.extension", "已打开系统「网络」设置")
 	case "open_wifi_settings":

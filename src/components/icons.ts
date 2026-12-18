@@ -38,6 +38,11 @@ export const NAV_ICONS = {
     "nav-icon",
     16,
   ),
+  guard: svgIcon(
+    `<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="1" fill="currentColor"/>`,
+    "nav-icon",
+    16,
+  ),
 } as const;
 
 export const UI_ICONS = {
@@ -143,6 +148,16 @@ export const UI_ICONS = {
   ),
   activity: svgIcon(
     `<path d="M3 12h4l2.5-6 4 12 2.5-6H21"/>`,
+    "ui-icon",
+    16,
+  ),
+  bluetooth: svgIcon(
+    `<polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/>`,
+    "ui-icon",
+    16,
+  ),
+  eye: svgIcon(
+    `<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>`,
     "ui-icon",
     16,
   ),

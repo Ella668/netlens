@@ -49,6 +49,60 @@ export interface BandAnalysis {
   topRecommendations: ChannelScore[];
 }
 
+export interface CameraGuardOptions {
+  trustedMacs: string[];
+  includeWifi: boolean;
+  includeBle: boolean;
+}
+
+export interface CameraGuardProgress {
+  step: string;
+  percent: number;
+  detail: string;
+}
+
+export interface CameraGuardReport {
+  timestamp: string;
+  interface: string;
+  subnet: string;
+  localIp: string;
+  gatewayIp: string;
+  gatewayMac: string;
+  deviceCount: number;
+  unknownCount: number;
+  highRiskCount: number;
+  mediumRiskCount: number;
+  apIsolationHint: boolean;
+  devices: CameraSuspectDevice[];
+  arpConflicts: ARPConflict[];
+  wifiScanned: boolean;
+  locationRedacted: boolean;
+  wifiAps: SuspiciousAP[];
+  bleScanned: boolean;
+  bluetoothStatus: string;
+  bluetoothState: string;
+  bleError?: string;
+  bleDevices: SuspiciousBLE[];
+  summary: string;
+  markdown: string;
+}
+
+export interface CameraSuspectDevice {
+  ip: string;
+  mac: string;
+  vendor: string;
+  category: string;
+  hostname: string;
+  role: string;
+  privateMac: boolean;
+  trusted: boolean;
+  riskLevel: string;
+  riskScore: number;
+  openPorts: OpenPortInfo[];
+  services: string[];
+  reasons: string[];
+}
+
 export interface ChannelCap {
   channel: number;
   band: string;
@@ -328,6 +382,14 @@ export interface NetworkAP {
   highFreqMHz: number;
 }
 
+export interface OpenPortInfo {
+  port: number;
+  service: string;
+  banner?: string;
+  title?: string;
+  suspicious: boolean;
+}
+
 export interface PingStats {
   target: string;
   label: string;
@@ -421,6 +483,23 @@ export interface STUNLeakResult {
   systemStunBlocked: boolean;
 }
 
+export interface SignalSample {
+  seq: number;
+  timestamp: string;
+  found: boolean;
+  rssi: number;
+  noise: number;
+  note?: string;
+}
+
+export interface SignalTrackRequest {
+  mode: string;
+  targetId: string;
+  targetName: string;
+  intervalSec: number;
+  maxSamples: number;
+}
+
 export interface SpeedResult {
   timestamp: string;
   mode: string;
@@ -433,6 +512,31 @@ export interface SpeedResult {
   note: string;
   usedFallback: boolean;
   error?: string;
+}
+
+export interface SuspiciousAP {
+  ssid: string;
+  bssid: string;
+  rssi: number;
+  channel: number;
+  band: string;
+  security: string;
+  vendor: string;
+  isCurrent: boolean;
+  riskLevel: string;
+  reasons: string[];
+}
+
+export interface SuspiciousBLE {
+  id: string;
+  name: string;
+  rssi: number;
+  connectable: boolean;
+  serviceUuids: string[];
+  manufacturer: string;
+  manufacturerId: number;
+  riskLevel: string;
+  reasons: string[];
 }
 
 export interface SystemProxyInfo {
@@ -598,6 +702,10 @@ export const NetLensService = {
   reanalyzeWiFi(opts: AnalyzeOptions): Promise<WiFiReport> {
     return call("NetLensService.ReanalyzeWiFi", opts);
   },
+  /** RunCameraGuardScan scans LAN devices, SSDP/ONVIF, camera TCP ports/banners, and optional Wi-Fi/BLE heuristics. */
+  runCameraGuardScan(opts: CameraGuardOptions, progress: Channel<CameraGuardProgress>): Promise<CameraGuardReport> {
+    return call("NetLensService.RunCameraGuardScan", opts, progress);
+  },
   /** RunDNSBenchmark benchmarks DHCP DNS and public DNS resolvers over the physical interface. */
   runDNSBenchmark(): Promise<DNSResult[]> {
     return call("NetLensService.RunDNSBenchmark");
@@ -637,6 +745,14 @@ export const NetLensService = {
   /** StartJitterMonitor streams 1Hz latency samples across gateway, physical ISP, and proxy paths. */
   startJitterMonitor(durationSec: number, ch: Channel<JitterSample>): Promise<void> {
     return call("NetLensService.StartJitterMonitor", durationSec, ch);
+  },
+  /** StartSignalTrack streams live Wi-Fi AP or BLE peripheral RSSI samples for proximity tracking. */
+  startSignalTrack(req: SignalTrackRequest, ch: Channel<SignalSample>): Promise<void> {
+    return call("NetLensService.StartSignalTrack", req, ch);
+  },
+  /** StopSignalTrack cancels any active Wi-Fi/BLE RSSI signal tracking session. */
+  stopSignalTrack(): Promise<void> {
+    return call("NetLensService.StopSignalTrack");
   },
 } as const;
 

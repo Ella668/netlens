@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NetLens — macOS 原生双路径网络诊断、Wi-Fi 信道优化与多 VPS 基准测试</title>
-  <meta name="description" content="专为 macOS 打造的双路径网络诊断、CoreWLAN 频谱优化、隐私泄漏审计与多 VPS 直连基准测试工具。无需关闭代理即可通过 IP_BOUND_IF 直测物理宽带。" />
+  <title>NetLens — macOS 原生双路径网络诊断、Wi-Fi 信道优化、隐藏设备排查与多 VPS 基准测试</title>
+  <meta name="description" content="专为 macOS 打造的双路径网络诊断、CoreWLAN 频谱优化、隐私泄漏审计、隐藏摄像头/IoT 设备安全排查与多 VPS 直连基准测试工具。无需关闭代理即可通过 IP_BOUND_IF 直测物理宽带。" />
   <link rel="icon" type="image/png" href="/assets/icon.png" />
   <style>
     :root {
@@ -632,6 +632,7 @@
     .pill-warn { color: var(--warn); }
     .pill-cyan { color: var(--cyan); }
     .pill-purple { color: var(--purple); }
+    .pill-danger { color: var(--danger); }
 
     .svg-box {
       background: var(--surface-nested);
@@ -797,6 +798,7 @@
 
     .status-tag.ok { background: var(--ok-soft); color: var(--ok); }
     .status-tag.warn { background: var(--warn-soft); color: var(--warn); }
+    .status-tag.danger { background: var(--danger-soft); color: var(--danger); }
 
     .leak-detail {
       font-size: 12px;
@@ -840,6 +842,14 @@
       transform: translateY(-2px);
     }
 
+    .feature-card.span-2 {
+      grid-column: span 2;
+      flex-direction: row;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+    }
+
     .feature-card.span-3 {
       grid-column: span 3;
       flex-direction: row;
@@ -862,6 +872,7 @@
     .fi-purple { background: var(--purple-soft); color: var(--purple); }
     .fi-ok { background: var(--ok-soft); color: var(--ok); }
     .fi-warn { background: var(--warn-soft); color: var(--warn); }
+    .fi-danger { background: var(--danger-soft); color: var(--danger); }
 
     .feature-card h3 {
       margin: 0;
@@ -1132,6 +1143,7 @@
       .download-box {
         grid-template-columns: 1fr;
       }
+      .feature-card.span-2,
       .feature-card.span-3 {
         grid-column: span 1;
         flex-direction: column;
@@ -1176,7 +1188,7 @@
             <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
           </svg>
         </button>
-        <a class="btn btn-primary btn-sm" href="/downloads/netlens-1.0.0-arm64.dmg">下载 v1.0.0</a>
+        <a class="btn btn-primary btn-sm" href="/downloads/netlens-1.1.0-arm64.dmg">下载 v1.1.0</a>
       </div>
     </div>
   </header>
@@ -1191,17 +1203,17 @@
         </div>
         <h1>看清每一跳网络真相</h1>
         <p class="lead">
-          专为 macOS 打造的双路径网络诊断、CoreWLAN 频谱优化、隐私泄漏审计与多 VPS 直连基准测试工具。
-          无需关闭代理即可通过 <code>IP_BOUND_IF</code> 直测物理宽带，秒级定位 Wi-Fi、网关、ISP 与代理瓶颈。
+          专为 macOS 打造的双路径网络诊断、CoreWLAN 频谱优化、隐私泄漏审计、隐藏设备排查（入住安全检测）与多 VPS 直连基准测试工具。
+          无需关闭代理即可通过 <code>IP_BOUND_IF</code> 直测物理宽带，秒级定位 Wi-Fi、网关、ISP、可疑摄像头端口与代理瓶颈。
         </p>
         <div class="hero-cta">
-          <a class="btn btn-primary btn-lg" href="/downloads/netlens-1.0.0-arm64.dmg">
+          <a class="btn btn-primary btn-lg" href="/downloads/netlens-1.1.0-arm64.dmg">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
               <polyline points="7 10 12 15 17 10"></polyline>
               <line x1="12" y1="15" x2="12" y2="3"></line>
             </svg>
-            下载 macOS 版 (v1.0.0 · 5.3 MB)
+            下载 macOS 版 (v1.1.0 · 5.3 MB)
           </a>
           <a class="btn btn-lg" href="#preview">在线交互预览</a>
           <a class="btn btn-lg" href="https://github.com/Ella668/netlens" target="_blank" rel="noopener">GitHub 源码</a>
@@ -1221,7 +1233,7 @@
         <div class="section-head">
           <div class="section-kicker">Interactive Preview</div>
           <h2 class="section-title">真实工作流交互预览</h2>
-          <p class="section-desc">点击下方侧边栏标签，体验 NetLens 如何在单一原生窗口中呈现双路径拓扑、Wi-Fi 频谱、多 VPS 基准与泄漏审计。</p>
+          <p class="section-desc">点击下方侧边栏标签，体验 NetLens 如何在单一原生窗口中呈现双路径拓扑、Wi-Fi 频谱、多 VPS 基准、泄漏审计与隐藏设备排查（入住安全检测）。</p>
         </div>
 
         <div class="app-frame">
@@ -1253,10 +1265,13 @@
                 <button class="app-nav-btn" type="button" data-preview-tab="privacy">
                   <span>隐私与泄漏检测</span>
                 </button>
+                <button class="app-nav-btn" type="button" data-preview-tab="guard">
+                  <span>隐藏设备排查</span>
+                </button>
               </div>
               <div class="app-sidebar-foot">
                 <span>macOS 14+ arm64</span>
-                <span class="mono">v1.0.0</span>
+                <span class="mono">v1.1.0</span>
               </div>
             </aside>
 
@@ -1541,6 +1556,85 @@
                     </div>
                   </div>
                 </div>
+
+                <!-- Tab 5: Hidden Camera & Environment Security Guard -->
+                <div class="tab-panel" id="panel-guard">
+                  <div class="preview-kpi-grid" style="grid-template-columns: repeat(4, minmax(0, 1fr));">
+                    <div class="subscore-card">
+                      <div class="subscore-top">
+                        <span class="subscore-name">局域网 / 陌生设备</span>
+                        <span class="subscore-val mono">9</span>
+                      </div>
+                      <div class="subscore-meta">台 (陌生 5 台)</div>
+                    </div>
+                    <div class="subscore-card">
+                      <div class="subscore-top">
+                        <span class="subscore-name">高风险设备</span>
+                        <span class="subscore-val mono pill-danger">1</span>
+                      </div>
+                      <div class="subscore-meta">开放 554 RTSP 流</div>
+                    </div>
+                    <div class="subscore-card">
+                      <div class="subscore-top">
+                        <span class="subscore-name">中风险 IoT</span>
+                        <span class="subscore-val mono pill-warn">1</span>
+                      </div>
+                      <div class="subscore-meta">涂鸦 IoT 控制端口</div>
+                    </div>
+                    <div class="subscore-card">
+                      <div class="subscore-top">
+                        <span class="subscore-name">无线可疑信号</span>
+                        <span class="subscore-val mono pill-warn">1</span>
+                      </div>
+                      <div class="subscore-meta">可疑热点 / BLE 广播</div>
+                    </div>
+                  </div>
+
+                  <div class="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>风险分级</th>
+                          <th>IP / 主机名</th>
+                          <th>MAC / 厂商识别</th>
+                          <th>开放端口与协议特征</th>
+                          <th>判定依据</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          <td><span class="status-tag danger">高风险 · 90</span></td>
+                          <td><strong class="mono">192.168.1.42</strong> <span class="mono" style="color:var(--text-muted); font-size:11px;">ipcam-ceil</span></td>
+                          <td class="mono">c0:56:e3:1a:2b:3c · Hikvision</td>
+                          <td class="mono pill-danger">554 RTSP · 80 HTTP</td>
+                          <td>响应 RTSP 视频流 + 安防品牌 OUI</td>
+                        </tr>
+                        <tr>
+                          <td><span class="status-tag warn">中风险 · 30</span></td>
+                          <td><strong class="mono">192.168.1.67</strong> <span class="mono" style="color:var(--text-muted); font-size:11px;">tuya-plug</span></td>
+                          <td class="mono">10:d5:61:44:55:66 · Tuya Smart</td>
+                          <td class="mono pill-warn">6668 Tuya</td>
+                          <td>IoT 模组 OUI + 控制端口</td>
+                        </tr>
+                        <tr>
+                          <td><span class="status-tag ok">我的设备</span></td>
+                          <td><strong class="mono">192.168.1.1</strong> <span class="mono" style="color:var(--text-muted); font-size:11px;">路由器网关</span></td>
+                          <td class="mono">50:d4:f7:00:00:01 · TP-Link</td>
+                          <td class="mono" style="color:var(--text-muted);">已信任基准</td>
+                          <td>网关 / 本机 / 标记设备自动跳过</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div class="rec-banner" style="background:linear-gradient(135deg, rgba(239, 68, 68, 0.11), rgba(245, 158, 11, 0.08)); border-color:rgba(239, 68, 68, 0.28);">
+                    <div>
+                      <strong>检测到 192.168.1.42 开放 554 (RTSP) 与 80 (HTTP) 视频流特征</strong><br />
+                      <span>可配合「热点与 BLE 信号强度追踪」走动逼近信号源，并按「物理排查清单」关灯检查红外微光、拍照留证并导出 Markdown 报告。</span>
+                    </div>
+                    <span class="status-tag danger">高风险 · 建议核查</span>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -1553,8 +1647,8 @@
       <div class="container">
         <div class="section-head">
           <div class="section-kicker">Core Capabilities</div>
-          <h2 class="section-title">覆盖链路排障全周期的七大引擎</h2>
-          <p class="section-desc">从无线空口频谱、本地代理分流到跨境 VPS 真实吞吐，每一个模块都针对 macOS 网络栈深度打磨。</p>
+          <h2 class="section-title">覆盖链路排障与安全排查的八大引擎</h2>
+          <p class="section-desc">从无线空口频谱、隐藏摄像头安全排查、本地代理分流到跨境 VPS 真实吞吐，每一个模块都针对 macOS 网络栈深度打磨。</p>
         </div>
 
         <div class="features-grid">
@@ -1635,7 +1729,21 @@
             </div>
           </article>
 
-          <article class="feature-card span-3">
+          <article class="feature-card">
+            <div class="feature-icon fi-danger">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
+            </div>
+            <h3>隐藏设备与入住安全排查</h3>
+            <p>整合动态子网 ARP + SSDP/ONVIF 发现、<code>IP_BOUND_IF</code> 并发探测 554/8554/34567/37777 视频端口与 Banner、可疑 Wi-Fi 热点与可选 BLE 蓝牙实时 RSSI 追踪，支持标记我的设备、物理红外排查清单与 Markdown 留证导出。</p>
+            <div class="feature-tags">
+              <span class="mini-tag">554 RTSP / ONVIF</span>
+              <span class="mini-tag">可疑热点 &amp; BLE</span>
+              <span class="mini-tag">RSSI 信号追踪</span>
+              <span class="mini-tag">物理排查清单</span>
+            </div>
+          </article>
+
+          <article class="feature-card span-2">
             <div style="display:flex; align-items:flex-start; gap:16px;">
               <div class="feature-icon fi-ok">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
@@ -1672,8 +1780,8 @@
           </div>
           <div class="arch-card">
             <div class="arch-layer">NATIVE HELPER</div>
-            <h3>Swift CoreWLAN Helper</h3>
-            <p>编译原生 arm64 辅助工具调用 macOS <code>CoreWLAN</code> 框架，安全获取完整 SSID、BSSID、信道宽度、RSSI 与底噪，零误差还原周边无线频谱。</p>
+            <h3>Swift CoreWLAN / CoreBluetooth Helper</h3>
+            <p>编译原生 arm64 辅助工具并内嵌 <code>Info.plist</code>，调用 <code>CoreWLAN</code> 获取完整 SSID、BSSID、信道宽度与底噪，并在用户手动启用蓝牙排查时通过按需授权的 <code>CoreBluetooth</code> 扫描 BLE 广播与 RSSI（仅在启用 BLE 扫描时才会请求 <code>NSBluetoothAlwaysUsageDescription</code>）。</p>
           </div>
           <div class="arch-card">
             <div class="arch-layer">DESKTOP SHELL</div>
@@ -1698,28 +1806,28 @@
         <div class="download-box">
           <div>
             <div class="section-kicker" style="text-align:left;">Download &amp; Install</div>
-            <h2>下载 NetLens v1.0.0</h2>
+            <h2>下载 NetLens v1.1.0</h2>
             <p class="download-meta">
               适用于 macOS 14.0 (Sonoma) 及以上版本 · Apple Silicon (arm64) 原生构建 · DMG 安装包仅 5.3 MB。
             </p>
             <div style="display:flex; gap:12px; flex-wrap:wrap;">
-              <a class="btn btn-primary btn-lg" href="/downloads/netlens-1.0.0-arm64.dmg">
+              <a class="btn btn-primary btn-lg" href="/downloads/netlens-1.1.0-arm64.dmg">
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
                   <polyline points="7 10 12 15 17 10"></polyline>
                   <line x1="12" y1="15" x2="12" y2="3"></line>
                 </svg>
-                下载 netlens-1.0.0-arm64.dmg
+                下载 netlens-1.1.0-arm64.dmg
               </a>
               <a class="btn btn-lg" href="https://github.com/Ella668/netlens" target="_blank" rel="noopener">查看 GitHub 仓库</a>
             </div>
 
             <div class="checksum-box">
               <div class="checksum-label">
-                <span>SHA-256 校验值 (netlens-1.0.0-arm64.dmg)</span>
-                <button class="copy-btn" type="button" data-copy="d7b22f03e8909cc145e96d46290594818d339b2e8a4f458e9f5f82294e858311">复制校验值</button>
+                <span>SHA-256 校验值 (netlens-1.1.0-arm64.dmg)</span>
+                <button class="copy-btn" type="button" data-copy="438dc00cf0639878035515753a84df37a5c2f77d418c6b0aaf11300409fe3e2f">复制校验值</button>
               </div>
-              <div class="code-row">d7b22f03e8909cc145e96d46290594818d339b2e8a4f458e9f5f82294e858311</div>
+              <div class="code-row">438dc00cf0639878035515753a84df37a5c2f77d418c6b0aaf11300409fe3e2f</div>
             </div>
           </div>
 
@@ -1753,7 +1861,7 @@ cd netlens &amp;&amp; bun install &amp;&amp; bun run build</pre>
       <div class="footer-links">
         <a href="#preview">交互预览</a>
         <a href="#features">核心能力</a>
-        <a href="#download">下载 v1.0.0</a>
+        <a href="#download">下载 v1.1.0</a>
         <a href="https://github.com/Ella668/netlens" target="_blank" rel="noopener">GitHub</a>
       </div>
     </div>
@@ -1781,7 +1889,8 @@ cd netlens &amp;&amp; bun install &amp;&amp; bun run build</pre>
         overview: { title: "诊断总览", sub: "5GHz Ch 149 · 物理接口 en0 (IP_BOUND_IF)" },
         wifi: { title: "Wi-Fi 信道优化", sub: "CoreWLAN 实时周边热点扫描与信道拥挤度分析" },
         vps: { title: "多 VPS 直连对比", sub: "IP_BOUND_IF 绕过代理直测 · 延迟毛刺与 SSH 多流吞吐" },
-        privacy: { title: "隐私与泄漏检测", sub: "DNS 解析链路、WebRTC / UDP STUN 与 IPv6 旁路审计" }
+        privacy: { title: "隐私与泄漏检测", sub: "DNS 解析链路、WebRTC / UDP STUN 与 IPv6 旁路审计" },
+        guard: { title: "隐藏设备排查", sub: "554 RTSP / ONVIF 端口探测、可疑热点与 BLE 信号强度定位" }
       };
 
       const navBtns = document.querySelectorAll("[data-preview-tab]");

@@ -34,6 +34,9 @@ type NetLensService struct {
 	mu             sync.Mutex
 	baseCtx        context.Context
 	cancelAll      context.CancelFunc
+	trackMu        sync.Mutex
+	trackCancel    context.CancelFunc
+	trackSeq       uint64
 	lastRawScan    *wifi.RawScan
 	lastPhysIf     string
 	lastGatewayMAC string
@@ -270,6 +273,100 @@ func (s *NetLensService) ScanLAN(ctx context.Context) netdiag.LANScanReport {
 		s.mu.Unlock()
 	}
 	return rep
+}
+
+// RunCameraGuardScan scans LAN devices, SSDP/ONVIF, camera TCP ports/banners, and optional Wi-Fi/BLE heuristics.
+func (s *NetLensService) RunCameraGuardScan(
+	ctx context.Context,
+	opts netdiag.CameraGuardOptions,
+	progress *mygo.Channel[netdiag.CameraGuardProgress],
+) (netdiag.CameraGuardReport, error) {
+	defer debug.FreeOSMemory()
+	opCtx, cancel := s.opContext(ctx)
+	defer cancel()
+
+	var (
+		progMu sync.Mutex
+		maxPct int
+	)
+	emit := func(step string, pct int, detail string) {
+		if progress == nil {
+			return
+		}
+		progMu.Lock()
+		if pct < maxPct {
+			pct = maxPct
+		} else {
+			maxPct = pct
+		}
+		progMu.Unlock()
+		_ = progress.Send(netdiag.CameraGuardProgress{
+			Step:    step,
+			Percent: pct,
+			Detail:  detail,
+		})
+	}
+
+	state := netdiag.InspectProxy(opCtx)
+	s.mu.Lock()
+	s.lastPhysIf = state.Routing.PhysicalInterface
+	prevMAC := s.lastGatewayMAC
+	s.mu.Unlock()
+
+	rep := netdiag.RunCameraGuardScan(opCtx, state, prevMAC, opts, emit)
+	if rep.GatewayMAC != "" {
+		s.mu.Lock()
+		s.lastGatewayMAC = rep.GatewayMAC
+		s.mu.Unlock()
+	}
+	return rep, nil
+}
+
+// StartSignalTrack streams live Wi-Fi AP or BLE peripheral RSSI samples for proximity tracking.
+func (s *NetLensService) StartSignalTrack(
+	ctx context.Context,
+	req netdiag.SignalTrackRequest,
+	ch *mygo.Channel[netdiag.SignalSample],
+) error {
+	opCtx, opCancel := s.opContext(ctx)
+	trackCtx, trackCancel := context.WithCancel(opCtx)
+
+	s.trackMu.Lock()
+	if s.trackCancel != nil {
+		s.trackCancel()
+	}
+	s.trackSeq++
+	mySeq := s.trackSeq
+	s.trackCancel = trackCancel
+	s.trackMu.Unlock()
+
+	defer func() {
+		trackCancel()
+		opCancel()
+		s.trackMu.Lock()
+		if s.trackSeq == mySeq {
+			s.trackCancel = nil
+		}
+		s.trackMu.Unlock()
+	}()
+
+	return netdiag.StreamSignalTrack(trackCtx, req, func(sample netdiag.SignalSample) bool {
+		if ch == nil {
+			return false
+		}
+		return ch.Send(sample) == nil
+	})
+}
+
+// StopSignalTrack cancels any active Wi-Fi/BLE RSSI signal tracking session.
+func (s *NetLensService) StopSignalTrack() {
+	s.trackMu.Lock()
+	cancel := s.trackCancel
+	s.trackCancel = nil
+	s.trackMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 // DiscoverProxyPorts discovers active local HTTP/SOCKS proxy ports and listening processes.

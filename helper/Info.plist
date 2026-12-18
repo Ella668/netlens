@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>local.netlens.wifi-helper</string>
+  <key>CFBundleName</key>
+  <string>netlens-wifi</string>
+  <key>NSLocationWhenInUseUsageDescription</key>
+  <string>NetLens 需要定位权限以读取附近 Wi-Fi 的完整 SSID 与 BSSID 信息，用于精准信道干扰分析。</string>
+  <key>NSBluetoothAlwaysUsageDescription</key>
+  <string>NetLens 仅在您使用隐藏设备排查的蓝牙扫描与信号追踪功能时，用于发现附近低功耗蓝牙 (BLE) 设备并读取信号强度 (RSSI)。</string>
+</dict>
+</plist>

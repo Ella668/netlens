@@ -66,6 +66,29 @@ func PhysicalDialer(ifName string, timeout time.Duration, directDNSServer string
 	return d
 }
 
+// PhysicalListenConfig returns a net.ListenConfig bound directly to the given physical interface (e.g., en0).
+func PhysicalListenConfig(ifName string) net.ListenConfig {
+	iface, err := net.InterfaceByName(ifName)
+	var ifIdx int
+	if err == nil && iface != nil {
+		ifIdx = iface.Index
+	}
+	return net.ListenConfig{
+		Control: func(network, address string, c syscall.RawConn) error {
+			if ifIdx <= 0 {
+				return nil
+			}
+			var sockErr error
+			if err := c.Control(func(fd uintptr) {
+				sockErr = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_IP, ipBoundIF, ifIdx)
+			}); err != nil {
+				return err
+			}
+			return sockErr
+		},
+	}
+}
+
 // PhysicalHTTPClient returns an HTTP client bound to the physical interface with Proxy explicitly disabled.
 func PhysicalHTTPClient(ifName string, timeout time.Duration, directDNSServer string) *http.Client {
 	if directDNSServer == "" {

@@ -3,10 +3,12 @@ import {
   NetLensService,
   events,
   type AnalyzeOptions,
+  type CameraGuardProgress,
   type DiagProgress,
   type FullReport,
   type JitterSample,
   type ProxyPortSpec,
+  type SignalSample,
   type SpeedResult,
   type VPSBenchProgress,
   type VPSNodeSpec,
@@ -21,8 +23,14 @@ import { renderSpeedView, type SpeedViewState } from "./components/speedView";
 import { renderPrivacyView, runBrowserWebRTCProbe, type PrivacyViewState } from "./components/privacyView";
 import { renderLabView, type LabViewState } from "./components/labView";
 import { renderToolboxView } from "./components/toolboxView";
+import {
+  CAMERA_CHECKLIST_ITEMS,
+  renderCameraGuardView,
+  type CameraGuardViewState,
+  type DeviceOrigRisk,
+} from "./components/cameraGuardView";
 
-type TabID = "overview" | "wifi" | "proxy" | "privacy" | "speed" | "lab" | "toolbox";
+type TabID = "overview" | "wifi" | "proxy" | "privacy" | "speed" | "lab" | "guard" | "toolbox";
 
 interface AppState {
   tab: TabID;
@@ -36,9 +44,52 @@ interface AppState {
   speedState: SpeedViewState;
   privacyState: PrivacyViewState;
   labState: LabViewState;
+  guardState: CameraGuardViewState;
 }
 
 const VPS_NODES_STORAGE_KEY = "netlens.vpsNodes.v1";
+const TRUSTED_MACS_STORAGE_KEY = "netlens.trustedMacs.v1";
+const CAMERA_CHECKLIST_STORAGE_KEY = "netlens.cameraChecklist.v1";
+
+function loadTrustedMacs(): string[] {
+  try {
+    const raw = localStorage.getItem(TRUSTED_MACS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as string[];
+    if (Array.isArray(parsed)) return parsed.filter((x) => typeof x === "string" && x.length > 0);
+  } catch {
+    // ignore storage parse failure
+  }
+  return [];
+}
+
+function saveTrustedMacs(macs: string[]): void {
+  try {
+    localStorage.setItem(TRUSTED_MACS_STORAGE_KEY, JSON.stringify(macs));
+  } catch {
+    // ignore quota error
+  }
+}
+
+function loadCheckedItems(): Record<string, boolean> {
+  try {
+    const raw = localStorage.getItem(CAMERA_CHECKLIST_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, boolean>;
+    if (parsed && typeof parsed === "object") return parsed;
+  } catch {
+    // ignore storage parse failure
+  }
+  return {};
+}
+
+function saveCheckedItems(checked: Record<string, boolean>): void {
+  try {
+    localStorage.setItem(CAMERA_CHECKLIST_STORAGE_KEY, JSON.stringify(checked));
+  } catch {
+    // ignore quota error
+  }
+}
 
 function loadSavedVPSNodes(): VPSNodeSpec[] {
   try {
@@ -122,9 +173,29 @@ const state: AppState = {
     customPorts: [],
     portBenchReport: null,
   },
+  guardState: {
+    subTab: "lan",
+    scanning: false,
+    progress: { step: "", percent: 0, detail: "" },
+    includeWifi: true,
+    includeBle: false,
+    report: null,
+    origRiskMap: {},
+    lanFilter: "all",
+    apFilter: "suspicious",
+    bleFilter: "suspicious",
+    trustedMacs: loadTrustedMacs(),
+    checkedItems: loadCheckedItems(),
+    tracking: false,
+    trackMode: "wifi",
+    trackTargetId: "",
+    trackTargetName: "",
+    trackSamples: [],
+  },
 };
 
 let activeMonitorChannel: Channel<JitterSample> | null = null;
+let activeTrackChannel: Channel<SignalSample> | null = null;
 
 const NAV_ITEMS: Array<{ id: TabID; label: string; sub: string; group: "core" | "tools"; icon: string }> = [
   {
@@ -168,6 +239,13 @@ const NAV_ITEMS: Array<{ id: TabID; label: string; sub: string; group: "core" | 
     sub: "抖动波形、MTR 追踪、Path MTU、局域网 ARP 与多端口测速",
     group: "tools",
     icon: NAV_ICONS.lab,
+  },
+  {
+    id: "guard",
+    label: "隐藏设备排查",
+    sub: "Airbnb/入住安全检测：局域网端口、可疑热点、BLE 广播与信号定位",
+    group: "tools",
+    icon: NAV_ICONS.guard,
   },
   {
     id: "toolbox",
@@ -563,6 +641,207 @@ async function exportMarkdown(): Promise<void> {
   }
 }
 
+function updateGuardProgressUI(): void {
+  const bar = document.querySelector<HTMLElement>("#guard-progress-fill");
+  const txt = document.querySelector<HTMLElement>("#guard-progress-text");
+  const pct = document.querySelector<HTMLElement>("#guard-progress-pct");
+  if (bar) bar.style.width = `${state.guardState.progress.percent}%`;
+  if (txt) txt.textContent = state.guardState.progress.detail;
+  if (pct) pct.textContent = `${state.guardState.progress.percent}%`;
+}
+
+function recomputeGuardTrustState(): void {
+  const rep = state.guardState.report;
+  if (!rep) return;
+
+  const trustedSet = new Set(state.guardState.trustedMacs.map((m) => m.toLowerCase()));
+  let unknownCount = 0;
+  let highRiskCount = 0;
+  let mediumRiskCount = 0;
+
+  const nextDevices = rep.devices.map((d) => {
+    const isSelfOrGW = d.role === "本机 Mac" || d.role === "路由器网关";
+    const normMac = d.mac.toLowerCase();
+    const trusted = isSelfOrGW || (normMac !== "" && trustedSet.has(normMac));
+    if (trusted) {
+      return {
+        ...d,
+        trusted: true,
+        riskLevel: "trusted",
+        riskScore: 0,
+        reasons: isSelfOrGW ? d.reasons : ["已标记为可信设备"],
+      };
+    }
+
+    const orig = state.guardState.origRiskMap[normMac || d.ip];
+    const restored = orig
+      ? {
+          ...d,
+          trusted: false,
+          riskLevel: orig.riskLevel,
+          riskScore: orig.riskScore,
+          reasons: orig.reasons,
+        }
+      : {
+          ...d,
+          trusted: false,
+          riskLevel: "low",
+          riskScore: 0,
+          reasons: ["已取消可信标记，建议重新排查以重新评分"],
+        };
+    unknownCount++;
+    if (restored.riskLevel === "high") highRiskCount++;
+    else if (restored.riskLevel === "medium") mediumRiskCount++;
+    return restored;
+  });
+
+  state.guardState.report = {
+    ...rep,
+    devices: nextDevices,
+    unknownCount,
+    highRiskCount,
+    mediumRiskCount,
+  };
+}
+
+async function runCameraGuardScan(): Promise<void> {
+  if (state.guardState.scanning) return;
+  state.guardState.scanning = true;
+  state.guardState.progress = { step: "start", percent: 5, detail: "准备开始隐藏设备全面排查…" };
+  render();
+
+  const ch = new Channel<CameraGuardProgress>((p) => {
+    state.guardState.progress = p;
+    updateGuardProgressUI();
+  });
+
+  try {
+    const rep = await NetLensService.runCameraGuardScan(
+      {
+        trustedMacs: state.guardState.trustedMacs,
+        includeWifi: state.guardState.includeWifi,
+        includeBle: state.guardState.includeBle,
+      },
+      ch,
+    );
+    const origMap: Record<string, DeviceOrigRisk> = {};
+    for (const d of rep.devices) {
+      const key = (d.mac || d.ip).toLowerCase();
+      if (!d.trusted) {
+        origMap[key] = {
+          riskLevel: d.riskLevel,
+          riskScore: d.riskScore,
+          reasons: [...d.reasons],
+        };
+      }
+    }
+    state.guardState.origRiskMap = origMap;
+    state.guardState.report = rep;
+
+    if (!state.guardState.trackTargetId) {
+      const firstAP = rep.wifiAps.find((a) => a.riskLevel !== "low") ?? rep.wifiAps[0];
+      if (firstAP && (firstAP.bssid || firstAP.ssid)) {
+        state.guardState.trackMode = "wifi";
+        state.guardState.trackTargetId = firstAP.bssid || firstAP.ssid;
+        state.guardState.trackTargetName = firstAP.ssid || "<隐藏 SSID>";
+      } else if (rep.bleDevices[0]) {
+        const firstBLE = rep.bleDevices[0];
+        state.guardState.trackMode = "ble";
+        state.guardState.trackTargetId = firstBLE.id;
+        state.guardState.trackTargetName = firstBLE.name || "<未命名蓝牙>";
+      }
+    }
+  } catch (err) {
+    showToast("排查失败: " + errMsg(err));
+  } finally {
+    state.guardState.scanning = false;
+    render();
+  }
+}
+
+async function startSignalTrack(mode: "wifi" | "ble", targetId: string, targetName: string): Promise<void> {
+  if (state.guardState.tracking) {
+    stopSignalTrack();
+  }
+  state.guardState.subTab = "tracker";
+  state.guardState.tracking = true;
+  state.guardState.trackMode = mode;
+  state.guardState.trackTargetId = targetId;
+  state.guardState.trackTargetName = targetName;
+  state.guardState.trackSamples = [];
+  render();
+
+  const ch = new Channel<SignalSample>((sample) => {
+    state.guardState.trackSamples = [...state.guardState.trackSamples, sample];
+    if (state.tab === "guard" && state.guardState.subTab === "tracker") {
+      render();
+    }
+  });
+  activeTrackChannel = ch;
+
+  try {
+    await NetLensService.startSignalTrack(
+      {
+        mode,
+        targetId,
+        targetName,
+        intervalSec: 2,
+        maxSamples: 90,
+      },
+      ch,
+    );
+  } catch (err) {
+    if (!errMsg(err).toLowerCase().includes("cancel")) {
+      showToast("信号追踪结束: " + errMsg(err));
+    }
+  } finally {
+    activeTrackChannel = null;
+    state.guardState.tracking = false;
+    render();
+  }
+}
+
+function stopSignalTrack(): void {
+  if (activeTrackChannel) {
+    activeTrackChannel.close();
+    activeTrackChannel = null;
+  }
+  void NetLensService.stopSignalTrack().catch(() => {});
+  state.guardState.tracking = false;
+  render();
+}
+
+function buildGuardExportMarkdown(): string {
+  const rep = state.guardState.report;
+  if (!rep) return "";
+  const checkedLines = CAMERA_CHECKLIST_ITEMS.map(
+    (it) => `- [${state.guardState.checkedItems[it.id] ? "x" : " "}] ${it.title}`,
+  ).join("\n");
+  return `${rep.markdown}\n## 5. 物理排查清单完成状态\n\n${checkedLines}\n`;
+}
+
+async function copyCameraGuardMarkdown(): Promise<void> {
+  const md = buildGuardExportMarkdown();
+  if (!md) return;
+  try {
+    await navigator.clipboard.writeText(md);
+    showToast("已复制隐藏设备排查报告到剪贴板");
+  } catch {
+    showToast("复制失败，请使用「导出 (.md)」");
+  }
+}
+
+async function exportCameraGuardMarkdown(): Promise<void> {
+  const md = buildGuardExportMarkdown();
+  if (!md) return;
+  try {
+    const savedPath = await NetLensService.exportReport(md);
+    if (savedPath) showToast("已导出排查报告至: " + savedPath);
+  } catch (err) {
+    showToast("导出失败: " + errMsg(err));
+  }
+}
+
 function updateProgressUI(): void {
   const bar = document.querySelector<HTMLElement>("#diag-progress-fill");
   const txt = document.querySelector<HTMLElement>("#diag-progress-text");
@@ -640,7 +919,7 @@ function render(): void {
             ${UI_ICONS.collapse}
             <span class="nav-label">${state.sidebarCollapsed ? "展开" : "收起侧边栏"}</span>
           </button>
-          <div class="sidebar-ver mono">v1.0.0</div>
+          <div class="sidebar-ver mono">v1.1.0</div>
         </div>
       </aside>
 
@@ -814,7 +1093,80 @@ function render(): void {
         onChangeTargetURL: (u) => {
           state.labState.portTargetURL = u;
         },
-        onOpenLocalSettings: () => void handleAction("open_proxy_settings", ""),
+        onOpenLocalSettings: () => void handleAction("open_local_network_settings", ""),
+        onOpenGuard: () => {
+          state.tab = "guard";
+          render();
+        },
+      });
+      break;
+    case "guard":
+      renderCameraGuardView(viewContainer, state.guardState, {
+        onSubTab: (sub) => {
+          state.guardState.subTab = sub;
+          render();
+        },
+        onToggleIncludeWifi: (val) => {
+          state.guardState.includeWifi = val;
+        },
+        onToggleIncludeBle: (val) => {
+          state.guardState.includeBle = val;
+        },
+        onRunScan: () => void runCameraGuardScan(),
+        onCopyMarkdown: () => void copyCameraGuardMarkdown(),
+        onExportMarkdown: () => void exportCameraGuardMarkdown(),
+        onSetLanFilter: (f) => {
+          state.guardState.lanFilter = f;
+          render();
+        },
+        onSetApFilter: (f) => {
+          state.guardState.apFilter = f;
+          render();
+        },
+        onSetBleFilter: (f) => {
+          state.guardState.bleFilter = f;
+          render();
+        },
+        onToggleTrustedMac: (mac) => {
+          const norm = mac.toLowerCase();
+          const exists = state.guardState.trustedMacs.some((m) => m.toLowerCase() === norm);
+          state.guardState.trustedMacs = exists
+            ? state.guardState.trustedMacs.filter((m) => m.toLowerCase() !== norm)
+            : [...state.guardState.trustedMacs, norm];
+          saveTrustedMacs(state.guardState.trustedMacs);
+          recomputeGuardTrustState();
+          render();
+        },
+        onClearTrustedMacs: () => {
+          state.guardState.trustedMacs = [];
+          saveTrustedMacs([]);
+          recomputeGuardTrustState();
+          render();
+        },
+        onToggleChecklist: (id) => {
+          state.guardState.checkedItems = {
+            ...state.guardState.checkedItems,
+            [id]: !state.guardState.checkedItems[id],
+          };
+          saveCheckedItems(state.guardState.checkedItems);
+          render();
+        },
+        onResetChecklist: () => {
+          state.guardState.checkedItems = {};
+          saveCheckedItems({});
+          render();
+        },
+        onStartTrack: (mode, targetId, targetName) => void startSignalTrack(mode, targetId, targetName),
+        onStopTrack: () => stopSignalTrack(),
+        onSelectTrackTarget: (mode, targetId, targetName) => {
+          state.guardState.trackMode = mode;
+          state.guardState.trackTargetId = targetId;
+          state.guardState.trackTargetName = targetName;
+          render();
+        },
+        onOpenLocationSettings: () => void handleAction("open_location_settings", ""),
+        onOpenBluetoothSettings: () => void handleAction("open_bluetooth_settings", ""),
+        onOpenLocalNetworkSettings: () => void handleAction("open_local_network_settings", ""),
       });
       break;
     case "toolbox":
@@ -840,6 +1192,7 @@ events.menuAction.on((action) => {
 
 window.addEventListener("beforeunload", () => {
   stopJitterMonitor();
+  stopSignalTrack();
 });
 
 render();

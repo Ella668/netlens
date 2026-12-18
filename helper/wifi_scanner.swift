@@ -1,6 +1,7 @@
 import Foundation
 import CoreWLAN
 import CoreLocation
+import CoreBluetooth
 
 struct ChannelCapPayload: Codable {
     let channel: Int
@@ -189,16 +190,338 @@ func writeJSONAndExit(_ payload: ScanOutputPayload, exitCode: Int32) -> Never {
     exit(exitCode)
 }
 
+struct BLEDevicePayload: Codable {
+    let id: String
+    let name: String
+    let rssi: Int
+    let connectable: Bool
+    let serviceUUIDs: [String]
+    let manufacturerHex: String
+    let manufacturerId: Int
+    let seenCount: Int
+}
+
+struct BLEScanOutputPayload: Codable {
+    let bluetoothStatus: String
+    let bluetoothState: String
+    let devices: [BLEDevicePayload]
+    let error: String?
+}
+
+func bluetoothAuthString() -> String {
+    switch CBManager.authorization {
+    case .allowedAlways:
+        return "authorized"
+    case .denied:
+        return "denied"
+    case .restricted:
+        return "restricted"
+    case .notDetermined:
+        return "notDetermined"
+    @unknown default:
+        return "unknown"
+    }
+}
+
+func bluetoothStateString(_ state: CBManagerState) -> String {
+    switch state {
+    case .poweredOn:
+        return "poweredOn"
+    case .poweredOff:
+        return "poweredOff"
+    case .unauthorized:
+        return "unauthorized"
+    case .unsupported:
+        return "unsupported"
+    case .resetting:
+        return "resetting"
+    case .unknown:
+        return "unknown"
+    @unknown default:
+        return "unknown"
+    }
+}
+
+func writeBLEJSONAndExit(_ payload: BLEScanOutputPayload, exitCode: Int32) -> Never {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    if let data = try? encoder.encode(payload), let str = String(data: data, encoding: .utf8) {
+        print(str)
+    } else {
+        print("{\"bluetoothStatus\":\"unknown\",\"bluetoothState\":\"unknown\",\"devices\":[],\"error\":\"JSON encoding failed\"}")
+    }
+    exit(exitCode)
+}
+
+final class BLEScannerDelegate: NSObject, CBCentralManagerDelegate, @unchecked Sendable {
+    private struct MutableDevice {
+        var id: String
+        var name: String
+        var rssi: Int
+        var connectable: Bool
+        var serviceUUIDs: Set<String>
+        var manufacturerHex: String
+        var manufacturerId: Int
+        var seenCount: Int
+    }
+
+    private let lock = NSLock()
+    private let readySemaphore = DispatchSemaphore(value: 0)
+    private let targetSemaphore = DispatchSemaphore(value: 0)
+    private let targetID: String?
+    private var devices: [String: MutableDevice] = [:]
+    private var currentState: CBManagerState = .unknown
+    private var readySignaled = false
+    private var targetMatched = false
+
+    init(targetID: String?) {
+        let trimmed = targetID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.targetID = (trimmed?.isEmpty == false) ? trimmed?.uppercased() : nil
+        super.init()
+    }
+
+    func waitForInitialState(timeout: TimeInterval) -> CBManagerState {
+        _ = readySemaphore.wait(timeout: .now() + timeout)
+        lock.lock()
+        let st = currentState
+        lock.unlock()
+        return st
+    }
+
+    func waitForTarget(timeout: TimeInterval) -> Bool {
+        return targetSemaphore.wait(timeout: .now() + timeout) == .success
+    }
+
+    func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        lock.lock()
+        currentState = central.state
+        let shouldSignal = !readySignaled && central.state != .unknown && central.state != .resetting
+        if shouldSignal {
+            readySignaled = true
+        }
+        lock.unlock()
+        if shouldSignal {
+            readySemaphore.signal()
+        }
+    }
+
+    func centralManager(
+        _ central: CBCentralManager,
+        didDiscover peripheral: CBPeripheral,
+        advertisementData: [String: Any],
+        rssi RSSI: NSNumber
+    ) {
+        let rssiVal = RSSI.intValue
+        if rssiVal == 127 {
+            return
+        }
+
+        let devID = peripheral.identifier.uuidString.uppercased()
+        let advName = (advertisementData[CBAdvertisementDataLocalNameKey] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let periphName = peripheral.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedName = (advName?.isEmpty == false ? advName : periphName) ?? ""
+
+        let connectable = (advertisementData[CBAdvertisementDataIsConnectable] as? NSNumber)?.boolValue ?? false
+
+        var uuids: [String] = []
+        if let serviceList = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] {
+            uuids = serviceList.map { $0.uuidString }
+        }
+
+        var mfgHex = ""
+        var mfgID = 0
+        if let mfgData = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data, !mfgData.isEmpty {
+            if mfgData.count >= 2 {
+                mfgID = Int(mfgData[0]) | (Int(mfgData[1]) << 8)
+            }
+            let prefixData = mfgData.prefix(16)
+            mfgHex = prefixData.map { String(format: "%02x", $0) }.joined()
+        }
+
+        var matchedTargetNow = false
+        lock.lock()
+        if var existing = devices[devID] {
+            existing.rssi = rssiVal
+            existing.seenCount += 1
+            if !resolvedName.isEmpty {
+                existing.name = resolvedName
+            }
+            if connectable {
+                existing.connectable = true
+            }
+            for u in uuids {
+                existing.serviceUUIDs.insert(u)
+            }
+            if !mfgHex.isEmpty {
+                existing.manufacturerHex = mfgHex
+                existing.manufacturerId = mfgID
+            }
+            devices[devID] = existing
+        } else {
+            devices[devID] = MutableDevice(
+                id: devID,
+                name: resolvedName,
+                rssi: rssiVal,
+                connectable: connectable,
+                serviceUUIDs: Set(uuids),
+                manufacturerHex: mfgHex,
+                manufacturerId: mfgID,
+                seenCount: 1
+            )
+        }
+        if let target = targetID, !targetMatched, devID == target {
+            targetMatched = true
+            matchedTargetNow = true
+        }
+        lock.unlock()
+
+        if matchedTargetNow {
+            targetSemaphore.signal()
+        }
+    }
+
+    func snapshot(filterTarget: String?) -> [BLEDevicePayload] {
+        let targetUpper = filterTarget?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        lock.lock()
+        let list = devices.values
+            .filter { dev in
+                if let t = targetUpper, !t.isEmpty {
+                    return dev.id == t
+                }
+                return true
+            }
+            .map { dev in
+                BLEDevicePayload(
+                    id: dev.id,
+                    name: dev.name,
+                    rssi: dev.rssi,
+                    connectable: dev.connectable,
+                    serviceUUIDs: dev.serviceUUIDs.sorted(),
+                    manufacturerHex: dev.manufacturerHex,
+                    manufacturerId: dev.manufacturerId,
+                    seenCount: dev.seenCount
+                )
+            }
+            .sorted {
+                if $0.rssi != $1.rssi { return $0.rssi > $1.rssi }
+                return $0.id < $1.id
+            }
+        lock.unlock()
+        return list
+    }
+}
+
+func runBLEScan(durationSeconds: Double, targetID: String?) -> Never {
+    let clampedDuration = min(max(durationSeconds, 0.8), 10.0)
+    let authStatus = bluetoothAuthString()
+
+    if CBManager.authorization == .denied || CBManager.authorization == .restricted {
+        writeBLEJSONAndExit(
+            BLEScanOutputPayload(
+                bluetoothStatus: authStatus,
+                bluetoothState: "unauthorized",
+                devices: [],
+                error: "未授予 NetLens 蓝牙访问权限，请在「系统设置 → 隐私与安全性 → 蓝牙」中开启授权"
+            ),
+            exitCode: 0
+        )
+    }
+
+    let queue = DispatchQueue(label: "local.netlens.ble.scan")
+    let delegate = BLEScannerDelegate(targetID: targetID)
+    let manager = CBCentralManager(
+        delegate: delegate,
+        queue: queue,
+        options: [CBCentralManagerOptionShowPowerAlertKey: false]
+    )
+
+    let state = delegate.waitForInitialState(timeout: 1.5)
+    let stateStr = bluetoothStateString(state)
+
+    guard state == .poweredOn else {
+        let errMsg: String
+        switch state {
+        case .poweredOff:
+            errMsg = "Mac 蓝牙开关当前已关闭，请在控制中心或系统设置中开启蓝牙"
+        case .unauthorized:
+            errMsg = "未授予 NetLens 蓝牙访问权限，请在「系统设置 → 隐私与安全性 → 蓝牙」中开启授权"
+        case .unsupported:
+            errMsg = "当前设备不支持低功耗蓝牙 (CoreBluetooth)"
+        default:
+            errMsg = "蓝牙初始化未就绪 (状态: \(stateStr))，请检查系统蓝牙状态或权限设置"
+        }
+        writeBLEJSONAndExit(
+            BLEScanOutputPayload(
+                bluetoothStatus: authStatus,
+                bluetoothState: stateStr,
+                devices: [],
+                error: errMsg
+            ),
+            exitCode: 0
+        )
+    }
+
+    queue.sync {
+        manager.scanForPeripherals(
+            withServices: nil,
+            options: [CBCentralManagerScanOptionAllowDuplicatesKey: true]
+        )
+    }
+
+    if let t = targetID, !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if delegate.waitForTarget(timeout: clampedDuration) {
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+    } else {
+        Thread.sleep(forTimeInterval: clampedDuration)
+    }
+
+    queue.sync {
+        manager.stopScan()
+    }
+
+    let results = delegate.snapshot(filterTarget: targetID)
+    writeBLEJSONAndExit(
+        BLEScanOutputPayload(
+            bluetoothStatus: bluetoothAuthString(),
+            bluetoothState: bluetoothStateString(manager.state),
+            devices: results,
+            error: nil
+        ),
+        exitCode: 0
+    )
+}
+
 var targetIfaceName: String? = nil
+var bleMode = false
+var bleDuration: Double = 2.5
+var bleTarget: String? = nil
+
 let args = CommandLine.arguments
 var idx = 1
 while idx < args.count {
     if args[idx] == "--interface", idx + 1 < args.count {
         targetIfaceName = args[idx + 1]
         idx += 2
+    } else if args[idx] == "--ble" {
+        bleMode = true
+        idx += 1
+    } else if args[idx] == "--duration", idx + 1 < args.count {
+        if let val = Double(args[idx + 1]) {
+            bleDuration = val
+        }
+        idx += 2
+    } else if args[idx] == "--target", idx + 1 < args.count {
+        bleTarget = args[idx + 1]
+        idx += 2
     } else {
         idx += 1
     }
+}
+
+if bleMode {
+    runBLEScan(durationSeconds: bleDuration, targetID: bleTarget)
 }
 
 let locStatus = locationStatusString()

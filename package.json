@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "mygo dev",
     "build": "mygo build",
+    "release": "bash scripts/release.sh",
     "generate": "mygo generate",
     "dev:web": "vite",
     "build:helper": "bash scripts/build-helper.sh",

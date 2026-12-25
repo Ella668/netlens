@@ -1,5 +1,5 @@
-import type { DiagReport } from "../mygo";
-import { esc, fmtMs } from "./helpers";
+import type { DNSSecurityReport, DiagReport } from "../mygo";
+import { esc, fmtMs, fmtTime } from "./helpers";
 import { UI_ICONS } from "./icons";
 
 export function renderProxyView(
@@ -8,6 +8,8 @@ export function renderProxyView(
   onRunDNS: () => void,
   onAction: (actionId: string, param: string) => void,
   onDiagnose?: () => void,
+  dnsSec?: { running: boolean; report: DNSSecurityReport | null },
+  onRunDNSSec?: () => void,
 ): void {
   if (!diag) {
     container.innerHTML = `
@@ -200,9 +202,104 @@ export function renderProxyView(
         </table>
       </div>
     </div>
+
+    <div class="card section-gap">
+      <div class="card-header">
+        <div>
+          <h3 class="card-title">DNS 劫持 / 污染检测与 DoH / DoT 加密测速</h3>
+          <p class="card-desc">对比本地 UDP/53 与加密 DoH 解析结果识别 NXDOMAIN 劫持或域名污染，并实测主流 DoH (HTTPS) / DoT (TCP:853) 加密解析延迟。</p>
+        </div>
+        ${
+          onRunDNSSec
+            ? `<button class="btn btn-primary btn-sm" id="btn-dns-sec-run" ${dnsSec?.running ? "disabled" : ""}>
+                ${dnsSec?.running ? "检测中…" : dnsSec?.report ? "重新检测安全与加密 DNS" : "检测劫持并测速 DoH/DoT"}
+              </button>`
+            : ""
+        }
+      </div>
+      ${
+        !dnsSec?.report
+          ? `<div class="empty-state" style="padding:20px 12px;">${dnsSec?.running ? "正在并发测试 NXDOMAIN 劫持、UDP/DoH 一致性及 9 台 DoH/DoT 加密解析器…" : "点击右上角按钮排查运营商 DNS 劫持/污染，并选出最快的加密 DNS"}</div>`
+          : `
+        <div class="notice-banner ${dnsSec.report.overallStatus === "hijacked" ? "danger" : dnsSec.report.overallStatus === "warning" ? "warn" : ""}" style="margin-bottom:12px;">
+          <div>
+            <strong>${esc(dnsSec.report.summary)}</strong>
+            <div style="font-size:12px;color:var(--text-secondary);margin-top:3px;">
+              ${dnsSec.report.fastestDoh ? `最快 DoH: <b>${esc(dnsSec.report.fastestDoh)}</b>` : ""}
+              ${dnsSec.report.fastestDot ? ` · 最快 DoT: <b>${esc(dnsSec.report.fastestDot)}</b>` : ""}
+            </div>
+          </div>
+          <span class="mono" style="font-size:11.5px;color:var(--text-muted);">${esc(fmtTime(dnsSec.report.timestamp))}</span>
+        </div>
+
+        <div class="table-wrap" style="margin-bottom:14px;">
+          <table>
+            <thead>
+              <tr>
+                <th>探测域名 / 类型</th>
+                <th>本地 UDP/53</th>
+                <th>可信 DoH 对照</th>
+                <th>状态</th>
+                <th>判定说明</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${dnsSec.report.hijackProbes
+                .map(
+                  (hp) => `
+                <tr>
+                  <td><strong>${esc(hp.domain)}</strong> <span class="badge muted">${hp.checkType === "nxdomain" ? "NXDOMAIN" : "一致性"}</span></td>
+                  <td class="mono">${esc(hp.localUdpResult)}</td>
+                  <td class="mono">${esc(hp.trustedDohResult)}</td>
+                  <td><span class="badge ${hp.status === "clean" ? "ok" : hp.status === "hijacked" ? "danger" : hp.status === "unknown" ? "muted" : "warn"}">${esc(hp.status === "clean" ? "正常" : hp.status === "hijacked" ? "劫持" : hp.status === "poisoned" ? "污染/跨区" : hp.status === "inconsistent" ? "不一致" : "未知")}</span></td>
+                  <td style="color:var(--text-secondary);">${esc(hp.detail)}</td>
+                </tr>
+              `,
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>加密 DNS 服务商</th>
+                <th>协议</th>
+                <th>区域</th>
+                <th>TLS 版本</th>
+                <th>状态</th>
+                <th class="num-col">实测延迟</th>
+                <th>解析结果</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${dnsSec.report.encryptedResults
+                .map(
+                  (er) => `
+                <tr>
+                  <td><strong>${esc(er.name)}</strong></td>
+                  <td><span class="badge ${er.protocol === "DoH" ? "accent" : "purple"}">${esc(er.protocol)}</span></td>
+                  <td><span class="badge muted">${er.region === "cn" ? "国内" : "海外"}</span></td>
+                  <td class="mono">${esc(er.tlsVersion || "-")}</td>
+                  <td>${er.success ? `<span class="badge ok">可用</span>` : `<span class="badge danger">${esc(er.error || "超时")}</span>`}</td>
+                  <td class="num-col"><strong>${er.success ? `${er.latencyMs.toFixed(1)} ms` : "-"}</strong></td>
+                  <td class="mono">${esc(er.resolvedIp || "-")}</td>
+                </tr>
+              `,
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+      `
+      }
+    </div>
   `;
 
   container.querySelector("#btn-dns-rebench")?.addEventListener("click", onRunDNS);
+  container.querySelector("#btn-dns-sec-run")?.addEventListener("click", () => onRunDNSSec?.());
   container.querySelector("#btn-fix-dead-proxy")?.addEventListener("click", () => onAction("disable_dead_proxy", r.physicalService));
   container.querySelector("#btn-open-net-settings")?.addEventListener("click", () => onAction("open_proxy_settings", ""));
 }

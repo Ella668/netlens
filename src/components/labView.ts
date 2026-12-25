@@ -1,16 +1,19 @@
 import type {
   DiscoveredProxyPort,
+  DomainInspectReport,
   JitterSample,
   LANScanReport,
   MTRReport,
   MTUReport,
+  NATReport,
+  ProcessTrafficSnapshot,
   ProxyPortBenchReport,
   ProxyPortSpec,
 } from "../mygo";
 import { esc, fmtMs, fmtTime } from "./helpers";
 import { UI_ICONS } from "./icons";
 
-export type LabSubTab = "monitor" | "mtu" | "lan" | "ports";
+export type LabSubTab = "monitor" | "traffic" | "nat" | "domain" | "mtu" | "lan" | "ports";
 
 export interface LabViewState {
   subTab: LabSubTab;
@@ -18,6 +21,18 @@ export interface LabViewState {
   monitorRunning: boolean;
   monitorDuration: number;
   samples: JitterSample[];
+  // Process traffic monitor
+  trafficRunning: boolean;
+  trafficDuration: number;
+  trafficFilter: string;
+  trafficSnapshot: ProcessTrafficSnapshot | null;
+  // NAT & Double NAT
+  natRunning: boolean;
+  natReport: NATReport | null;
+  // Domain Inspector
+  domainRunning: boolean;
+  domainTarget: string;
+  domainReport: DomainInspectReport | null;
   // MTR
   mtrRunning: boolean;
   mtrTarget: string;
@@ -43,6 +58,11 @@ export interface LabHandlers {
   onSubTab: (sub: LabSubTab) => void;
   onStartMonitor: (durationSec: number) => void;
   onStopMonitor: () => void;
+  onStartTraffic: (durationSec: number) => void;
+  onStopTraffic: () => void;
+  onTrafficFilter: (filter: string) => void;
+  onRunNAT: () => void;
+  onInspectDomain: (target: string) => void;
   onRunMTR: (target: string, bypass: boolean) => void;
   onRunMTU: (target: string) => void;
   onScanLAN: () => void;
@@ -678,6 +698,360 @@ function renderPortsSubView(container: HTMLElement, state: LabViewState, h: LabH
   });
 }
 
+function fmtRate(bytesPerSec: number): string {
+  if (!bytesPerSec || bytesPerSec < 1) return "0 B/s";
+  if (bytesPerSec < 1024) return `${bytesPerSec.toFixed(0)} B/s`;
+  if (bytesPerSec < 1024 * 1024) return `${(bytesPerSec / 1024).toFixed(1)} KB/s`;
+  return `${(bytesPerSec / (1024 * 1024)).toFixed(2)} MB/s`;
+}
+
+function fmtBytes(bytes: number): string {
+  if (!bytes || bytes < 1) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function renderTrafficSubView(container: HTMLElement, state: LabViewState, h: LabHandlers): void {
+  const snap = state.trafficSnapshot;
+  const kw = state.trafficFilter.trim().toLowerCase();
+  const procs = (snap?.processes ?? []).filter(
+    (p) => !kw || p.name.toLowerCase().includes(kw) || String(p.pid).includes(kw) || p.topRemotes.some((r) => r.includes(kw)),
+  );
+  const maxRate = Math.max(1024, ...procs.map((p) => p.rxBytesPerSec + p.txBytesPerSec));
+
+  container.innerHTML = `
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h3 class="card-title">进程级实时流量与活跃连接监控（免 root）</h3>
+          <p class="card-desc">结合 macOS nettop 与 lsof 实时统计各应用当前下载/上传速率、累计外网流量及活跃远端连接，快速抓出占满带宽或引发缓冲膨胀的后台进程。</p>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <select class="select" id="sel-traffic-dur" ${state.trafficRunning ? "disabled" : ""}>
+            ${[30, 60, 180].map((d) => `<option value="${d}" ${state.trafficDuration === d ? "selected" : ""}>${d} 秒</option>`).join("")}
+          </select>
+          ${
+            state.trafficRunning
+              ? `<button class="btn btn-sm" id="btn-stop-traffic" style="border-color:var(--danger);color:var(--danger);">停止监控</button>`
+              : `<button class="btn btn-primary btn-sm" id="btn-start-traffic">开始实时监控</button>`
+          }
+        </div>
+      </div>
+
+      <div class="grid-3" style="margin-bottom:12px;">
+        <div class="kpi-card-nested">
+          <div class="kpi-head"><span>总下行速率</span></div>
+          <div class="kpi-main"><span class="kpi-value" style="font-size:21px;color:var(--ok);">${snap ? esc(fmtRate(snap.totalRxPerSec)) : "-"}</span></div>
+          <div class="subscore-meta">采样间隔 ${snap ? `${snap.intervalSec.toFixed(1)}s` : "-"}</div>
+        </div>
+        <div class="kpi-card-nested">
+          <div class="kpi-head"><span>总上行速率</span></div>
+          <div class="kpi-main"><span class="kpi-value" style="font-size:21px;color:var(--accent-text);">${snap ? esc(fmtRate(snap.totalTxPerSec)) : "-"}</span></div>
+          <div class="subscore-meta">上行打满常导致缓冲膨胀高延迟</div>
+        </div>
+        <div class="kpi-card-nested">
+          <div class="kpi-head"><span>活跃联网进程</span></div>
+          <div class="kpi-main"><span class="kpi-value" style="font-size:21px;">${snap ? snap.activeProcesses : "-"}</span></div>
+          <div class="subscore-meta">${snap ? `最近更新 ${esc(fmtTime(snap.timestamp))}` : "等待采样"}</div>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;">
+        <input class="input" id="inp-traffic-filter" value="${esc(state.trafficFilter)}" placeholder="按进程名、PID 或远端 IP 筛选…" style="max-width:300px;" />
+        ${snap ? `<span class="mono" style="font-size:11.5px;color:var(--text-muted);">显示前 ${procs.length} 项（按实时速率排序）</span>` : ""}
+      </div>
+
+      ${
+        !snap
+          ? `<div class="empty-state" style="padding:26px 12px;">${state.trafficRunning ? "正在采集初始基准快照（约 2 秒后出数）…" : "点击「开始实时监控」查看哪些进程正在占用带宽与连接"}</div>`
+          : `
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>进程名称</th>
+                <th class="num-col">PID</th>
+                <th class="num-col">下载速率</th>
+                <th class="num-col">上传速率</th>
+                <th class="num-col">累计下行 / 上行</th>
+                <th class="num-col">活跃连接</th>
+                <th>主要远端目标</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                procs.length === 0
+                  ? `<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:18px;">没有匹配的活跃联网进程</td></tr>`
+                  : procs
+                      .map((p) => {
+                        const pct = Math.min(100, Math.max(2, ((p.rxBytesPerSec + p.txBytesPerSec) / maxRate) * 100));
+                        return `
+                    <tr>
+                      <td>
+                        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                          <strong>${esc(p.name)}</strong>
+                          ${p.isProxyProcess ? `<span class="badge purple">代理核心</span>` : ""}
+                        </div>
+                        <div class="rate-bar-track"><div class="rate-bar-fill" style="width:${pct.toFixed(1)}%;"></div></div>
+                      </td>
+                      <td class="num-col mono" style="color:var(--text-secondary);">${p.pid}</td>
+                      <td class="num-col mono" style="color:${p.rxBytesPerSec > 512 * 1024 ? "var(--ok)" : "var(--text)"};font-weight:${p.rxBytesPerSec > 10 * 1024 ? "650" : "400"};">${esc(fmtRate(p.rxBytesPerSec))}</td>
+                      <td class="num-col mono" style="color:${p.txBytesPerSec > 256 * 1024 ? "var(--warn)" : "var(--text)"};font-weight:${p.txBytesPerSec > 10 * 1024 ? "650" : "400"};">${esc(fmtRate(p.txBytesPerSec))}</td>
+                      <td class="num-col mono" style="font-size:11.5px;color:var(--text-secondary);">${esc(fmtBytes(p.totalRxBytes))} / ${esc(fmtBytes(p.totalTxBytes))}</td>
+                      <td class="num-col mono">${p.connCount}</td>
+                      <td class="mono" style="font-size:11px;color:var(--text-secondary);">${esc(p.topRemotes.join(", ") || "-")}</td>
+                    </tr>
+                  `;
+                      })
+                      .join("")
+              }
+            </tbody>
+          </table>
+        </div>
+      `
+      }
+    </div>
+  `;
+
+  container.querySelector("#btn-start-traffic")?.addEventListener("click", () => {
+    const dur = Number(container.querySelector<HTMLSelectElement>("#sel-traffic-dur")?.value ?? 60);
+    h.onStartTraffic(dur);
+  });
+  container.querySelector("#btn-stop-traffic")?.addEventListener("click", h.onStopTraffic);
+  const filterInp = container.querySelector<HTMLInputElement>("#inp-traffic-filter");
+  filterInp?.addEventListener("input", () => {
+    h.onTrafficFilter(filterInp.value);
+  });
+}
+
+function renderNATSubView(container: HTMLElement, state: LabViewState, h: LabHandlers): void {
+  const rep = state.natReport;
+  const gradeClass = (g: string) => (g === "good" ? "ok" : g === "moderate" ? "warn" : "danger");
+
+  container.innerHTML = `
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h3 class="card-title">NAT 穿透类型、双重 NAT 与运营商 CGNAT 检测</h3>
+          <p class="card-desc">绑定物理网卡同一本地 UDP 端口并发探测多台 STUN 服务器，并结合前 4 跳路由作用域检测双重 NAT 与 100.64/10 CGNAT，诊断联机、P2P 与 Tailscale 打洞难题。</p>
+        </div>
+        <button class="btn btn-primary btn-sm" id="btn-run-nat" ${state.natRunning ? "disabled" : ""}>
+          ${state.natRunning ? "检测中…" : "开始 NAT 检测"}
+        </button>
+      </div>
+
+      ${
+        !rep
+          ? `<div class="empty-state" style="padding:26px 12px;">${state.natRunning ? "正在通过物理网卡探测 STUN 端口映射与前 4 跳 NAT 拓扑…" : "点击「开始 NAT 检测」评估当前网络的 NAT 类型与打洞友好度"}</div>`
+          : `
+        <div class="notice-banner ${rep.natGrade === "good" && !rep.doubleNat && !rep.cgnatDetected ? "" : "warn"}" style="margin-bottom:14px;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="badge ${gradeClass(rep.natGrade)}">${esc(rep.natTypeLabel)}</span>
+            ${rep.doubleNat ? `<span class="badge warn">双重私网 NAT</span>` : `<span class="badge ok">单层路由 NAT</span>`}
+            ${rep.cgnatDetected ? `<span class="badge warn">CGNAT (100.64/10)</span>` : ""}
+            <strong>${esc(rep.summary)}</strong>
+          </div>
+          <span class="mono" style="font-size:11.5px;color:var(--text-muted);">${esc(fmtTime(rep.timestamp))}</span>
+        </div>
+
+        <div class="grid-3" style="margin-bottom:14px;">
+          <div class="kpi-card-nested">
+            <div class="kpi-head"><span>本地物理地址 (${esc(rep.interface)})</span></div>
+            <div class="kpi-main"><span class="kpi-value" style="font-size:17px;">${esc(rep.localIp || "-")}</span></div>
+            <div class="subscore-meta">默认网关 ${esc(rep.gatewayIp || "-")}</div>
+          </div>
+          <div class="kpi-card-nested">
+            <div class="kpi-head"><span>主 STUN 映射出口</span></div>
+            <div class="kpi-main"><span class="kpi-value" style="font-size:17px;">${esc(rep.publicIp ? `${rep.publicIp}:${rep.publicPort}` : "-")}</span></div>
+            <div class="subscore-meta">${esc(rep.mappingBehavior)}</div>
+          </div>
+          <div class="kpi-card-nested">
+            <div class="kpi-head"><span>对照 STUN 映射</span></div>
+            <div class="kpi-main"><span class="kpi-value" style="font-size:17px;">${esc(rep.alternateIp ? `${rep.alternateIp}:${rep.alternatePort}` : "未取得")}</span></div>
+            <div class="subscore-meta">${rep.publicPort && rep.alternatePort ? (rep.publicPort === rep.alternatePort && rep.publicIp === rep.alternateIp ? "端口映射一致 (Cone)" : "端口映射变化 (Symmetric)") : "需两台服务器比对"}</div>
+          </div>
+        </div>
+
+        <div class="card-divider"></div>
+        <h4 style="margin:12px 0 8px;font-size:13px;">前 4 跳物理路径作用域（识别光猫二级路由 / CGNAT）</h4>
+        <div class="table-wrap" style="margin-bottom:14px;">
+          <table>
+            <thead>
+              <tr>
+                <th>跳数</th>
+                <th>节点 IP</th>
+                <th>作用域</th>
+                <th class="num-col">延迟</th>
+                <th>说明</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rep.hops
+                .map(
+                  (hop) => `
+                <tr>
+                  <td class="mono">#${hop.hop}</td>
+                  <td class="mono"><strong>${esc(hop.ip)}</strong></td>
+                  <td><span class="badge ${hop.scope === "public" ? "ok" : hop.scope === "cgnat" || hop.scope === "private" ? "warn" : "muted"}">${esc(hop.scope.toUpperCase())}</span></td>
+                  <td class="num-col">${hop.rttMs > 0 ? `${hop.rttMs.toFixed(1)} ms` : "-"}</td>
+                  <td style="color:var(--text-secondary);">${esc(hop.note)}</td>
+                </tr>
+              `,
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="advice-list">
+          ${rep.recommendations
+            .map(
+              (rec) => `
+            <div class="advice-item">
+              <div class="advice-left">
+                <div class="icon-tile ${rep.doubleNat || rep.natGrade === "strict" ? "warn" : "ok"}">${rep.doubleNat || rep.natGrade === "strict" ? UI_ICONS.alert : UI_ICONS.check}</div>
+                <div class="advice-desc">${esc(rec)}</div>
+              </div>
+            </div>
+          `,
+            )
+            .join("")}
+        </div>
+      `
+      }
+    </div>
+  `;
+
+  container.querySelector("#btn-run-nat")?.addEventListener("click", h.onRunNAT);
+}
+
+function renderDomainSubView(container: HTMLElement, state: LabViewState, h: LabHandlers): void {
+  const rep = state.domainReport;
+
+  container.innerHTML = `
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h3 class="card-title">单域名全链路体检（DNS + TLS 证书 + 双路径 + HTTP/3）</h3>
+          <p class="card-desc">输入任意域名或 URL，一次排查 A/AAAA/CNAME/MX/NS/TXT 全记录、TLS 证书与中间人风险、代理 vs 物理直连分段耗时及 HTTP/3 (Alt-Svc) 支持。</p>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;align-items:center;">
+        <input class="input" id="inp-domain-target" value="${esc(state.domainTarget)}" placeholder="例如 github.com 或 https://api.openai.com" style="min-width:260px;" />
+        ${["github.com", "api.openai.com", "www.baidu.com", "www.cloudflare.com"]
+          .map((d) => `<button class="btn btn-sm preset-domain" data-domain="${esc(d)}">${esc(d)}</button>`)
+          .join("")}
+        <button class="btn btn-primary btn-sm" id="btn-inspect-domain" ${state.domainRunning ? "disabled" : ""}>
+          ${state.domainRunning ? "体检中…" : "开始体检"}
+        </button>
+      </div>
+
+      ${
+        !rep
+          ? `<div class="empty-state" style="padding:26px 12px;">${state.domainRunning ? "正在并发查询 DNS 记录、TLS 证书链与双路径 HTTP 耗时…" : "输入域名后点击「开始体检」查看全链路诊断详情"}</div>`
+          : `
+        <div class="notice-banner ${rep.tls.mitmHint ? "warn" : ""}" style="margin-bottom:14px;">
+          <div><strong>${esc(rep.host)}:${rep.port}</strong> · ${esc(rep.summary)}</div>
+          <span class="mono" style="font-size:11.5px;color:var(--text-muted);">${esc(fmtTime(rep.timestamp))}</span>
+        </div>
+
+        <div class="grid-2" style="margin-bottom:14px;">
+          <div class="kpi-card-nested">
+            <div class="card-header" style="margin-bottom:6px;">
+              <h4 class="card-title">DNS 全记录解析</h4>
+              ${rep.dns.isFakeIp ? `<span class="badge accent">Fake-IP</span>` : `<span class="mono" style="font-size:11.5px;color:var(--text-muted);">${rep.dns.lookupMs.toFixed(1)} ms</span>`}
+            </div>
+            <div class="kv-row"><span class="kv-k">IPv4 (A)</span><span class="kv-v mono">${esc(rep.dns.a.join(", ") || "-")}</span></div>
+            <div class="kv-row"><span class="kv-k">IPv6 (AAAA)</span><span class="kv-v mono">${esc(rep.dns.aaaa.join(", ") || "-")}</span></div>
+            <div class="kv-row"><span class="kv-k">CNAME</span><span class="kv-v mono">${esc(rep.dns.cname || "-")}</span></div>
+            <div class="kv-row"><span class="kv-k">NS / MX</span><span class="kv-v mono">${esc([...(rep.dns.ns ?? []), ...(rep.dns.mx ?? [])].slice(0, 3).join(", ") || "-")}</span></div>
+            <div class="kv-row"><span class="kv-k">TXT</span><span class="kv-v mono" style="font-size:11px;">${esc((rep.dns.txt ?? [])[0] || "-")}</span></div>
+          </div>
+
+          <div class="kpi-card-nested">
+            <div class="card-header" style="margin-bottom:6px;">
+              <h4 class="card-title">TLS 握手与证书链</h4>
+              ${
+                rep.tls.enabled
+                  ? `<span class="badge ${rep.tls.verified && !rep.tls.mitmHint ? "ok" : "warn"}">${rep.tls.verified ? "校验通过" : "校验异常"}</span>`
+                  : `<span class="badge muted">明文 HTTP</span>`
+              }
+            </div>
+            ${
+              !rep.tls.enabled
+                ? `<div style="color:var(--text-muted);font-size:12px;">当前为 HTTP 明文目标，未启用 TLS。</div>`
+                : `
+              <div class="kv-row"><span class="kv-k">协议 / 套件</span><span class="kv-v mono">${esc(rep.tls.version || "-")} · ${esc(rep.tls.alpn || "http/1.1")}</span></div>
+              <div class="kv-row"><span class="kv-k">证书主体 CN</span><span class="kv-v mono">${esc(rep.tls.subjectCn || "-")} (SAN ${rep.tls.sanCount})</span></div>
+              <div class="kv-row"><span class="kv-k">签发机构</span><span class="kv-v">${esc(rep.tls.issuerOrg || "-")}</span></div>
+              <div class="kv-row"><span class="kv-k">有效期至</span><span class="kv-v mono">${esc(rep.tls.notAfter || "-")} (剩余 ${rep.tls.daysRemaining} 天)</span></div>
+              ${
+                rep.tls.mitmHint || rep.tls.error
+                  ? `<div style="margin-top:6px;font-size:12px;color:var(--warn);font-weight:600;">${esc(rep.tls.mitmHint || rep.tls.error)}</div>`
+                  : ""
+              }
+            `
+            }
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>探测路径</th>
+                <th>状态</th>
+                <th>HTTP 协议</th>
+                <th>HTTP/3 (Alt-Svc)</th>
+                <th class="num-col">DNS</th>
+                <th class="num-col">TCP</th>
+                <th class="num-col">TLS</th>
+                <th class="num-col">TTFB</th>
+                <th class="num-col">总耗时</th>
+                <th>远端 IP</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rep.probes
+                .map(
+                  (p) => `
+                <tr>
+                  <td><strong>${esc(p.label)}</strong></td>
+                  <td>${p.success ? `<span class="badge ok">HTTP ${p.statusCode}</span>` : `<span class="badge danger">${esc(p.error || "失败")}</span>`}</td>
+                  <td class="mono">${esc(p.protocol || "-")}</td>
+                  <td>${p.supportsH3 ? `<span class="badge ok">支持 h3</span>` : `<span class="badge muted">未通告</span>`}</td>
+                  <td class="num-col">${fmtMs(p.dnsMs)}</td>
+                  <td class="num-col">${fmtMs(p.tcpMs)}</td>
+                  <td class="num-col">${fmtMs(p.tlsMs)}</td>
+                  <td class="num-col">${fmtMs(p.ttfbMs)}</td>
+                  <td class="num-col"><strong>${fmtMs(p.totalMs)}</strong></td>
+                  <td class="mono">${esc(p.remoteIp || "-")}</td>
+                </tr>
+              `,
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+      `
+      }
+    </div>
+  `;
+
+  const inp = container.querySelector<HTMLInputElement>("#inp-domain-target");
+  container.querySelectorAll<HTMLButtonElement>(".preset-domain").forEach((b) => {
+    b.addEventListener("click", () => {
+      if (inp && b.dataset.domain) inp.value = b.dataset.domain;
+    });
+  });
+  container.querySelector("#btn-inspect-domain")?.addEventListener("click", () => {
+    h.onInspectDomain(inp?.value.trim() || state.domainTarget);
+  });
+}
+
 export function renderLabView(container: HTMLElement, state: LabViewState, h: LabHandlers): void {
   const groups: Array<{
     title: string;
@@ -687,11 +1061,14 @@ export function renderLabView(container: HTMLElement, state: LabViewState, h: La
       title: "实时诊断",
       items: [
         { id: "monitor", label: "抖动监控 & MTR", icon: UI_ICONS.activity, colorVar: "var(--cyan)" },
+        { id: "traffic", label: "进程实时流量", icon: UI_ICONS.bolt, colorVar: "var(--accent-text)" },
       ],
     },
     {
       title: "底层探测",
       items: [
+        { id: "domain", label: "单域名体检", icon: UI_ICONS.globe, colorVar: "var(--accent-text)" },
+        { id: "nat", label: "NAT 穿透检测", icon: UI_ICONS.shield, colorVar: "var(--purple)" },
         { id: "mtu", label: "Path MTU 探测", icon: UI_ICONS.layers, colorVar: "var(--purple)" },
         { id: "lan", label: "局域网 & ARP", icon: UI_ICONS.radar, colorVar: "var(--ok)" },
       ],
@@ -744,6 +1121,15 @@ export function renderLabView(container: HTMLElement, state: LabViewState, h: La
   switch (state.subTab) {
     case "monitor":
       renderMonitorSubView(mount, state, h);
+      break;
+    case "traffic":
+      renderTrafficSubView(mount, state, h);
+      break;
+    case "nat":
+      renderNATSubView(mount, state, h);
+      break;
+    case "domain":
+      renderDomainSubView(mount, state, h);
       break;
     case "mtu":
       renderMTUSubView(mount, state, h);

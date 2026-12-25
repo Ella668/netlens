@@ -1188,7 +1188,7 @@
             <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
           </svg>
         </button>
-        <a class="btn btn-primary btn-sm" href="https://github.com/Ella668/netlens/releases/download/v1.1.0/netlens-1.1.0-arm64.dmg">下载 v1.1.0</a>
+        <a class="btn btn-primary btn-sm" href="https://github.com/Ella668/netlens/releases/download/v1.2.0/netlens-1.2.0-arm64.dmg">下载 v1.2.0</a>
       </div>
     </div>
   </header>
@@ -1207,19 +1207,19 @@
           无需关闭代理即可通过 <code>IP_BOUND_IF</code> 直测物理宽带，秒级定位 Wi-Fi、网关、ISP、可疑摄像头端口与代理瓶颈。
         </p>
         <div class="hero-cta">
-          <a class="btn btn-primary btn-lg" href="https://github.com/Ella668/netlens/releases/download/v1.1.0/netlens-1.1.0-arm64.dmg">
+          <a class="btn btn-primary btn-lg" href="https://github.com/Ella668/netlens/releases/download/v1.2.0/netlens-1.2.0-arm64.dmg">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
               <polyline points="7 10 12 15 17 10"></polyline>
               <line x1="12" y1="15" x2="12" y2="3"></line>
             </svg>
-            下载 macOS 版 (v1.1.0 · 5.3 MB)
+            下载 macOS 版 (v1.2.0 · 5.6 MB)
           </a>
           <a class="btn btn-lg" href="#preview">在线交互预览</a>
           <a class="btn btn-lg" href="https://github.com/Ella668/netlens" target="_blank" rel="noopener">GitHub 源码</a>
         </div>
         <div class="hero-metrics">
-          <div class="hero-metric"><strong>5.3 MB</strong> 极致轻巧</div>
+          <div class="hero-metric"><strong>5.6 MB</strong> 极致轻巧</div>
           <div class="hero-metric"><strong>&lt; 64 MB</strong> 内存上限</div>
           <div class="hero-metric"><strong>IP_BOUND_IF</strong> 物理旁路</div>
           <div class="hero-metric"><strong>100%</strong> 本地运行</div>
@@ -1271,7 +1271,7 @@
               </div>
               <div class="app-sidebar-foot">
                 <span>macOS 14+ arm64</span>
-                <span class="mono">v1.1.0</span>
+                <span class="mono">v1.2.0</span>
               </div>
             </aside>
 
@@ -1669,12 +1669,12 @@
             <div class="feature-icon fi-cyan">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
             </div>
-            <h3>Wi-Fi 信道优化</h3>
-            <p>内置 Swift CoreWLAN 辅助进程，精准扫描 2.4GHz / 5GHz / 6GHz 周边热点信噪比与频谱拥挤度，支持 40/80/160MHz 频宽、DFS 与 Mesh 中继评估。</p>
+            <h3>Wi-Fi 信道、隔空投送与漫游追踪</h3>
+            <p>基于 CoreWLAN 扫描 2.4/5/6GHz 频谱与 Mesh 中继，新增免 root A/B 实测隔空投送 (AWDL) 干扰并结合信道分布智能推荐 149 同频信道、USB 3.0/蓝牙 2.4GHz 共存检测，以及 1.5s 实时漫游与多房间信号走测。</p>
             <div class="feature-tags">
-              <span class="mini-tag">CoreWLAN</span>
-              <span class="mini-tag">频谱干扰图</span>
-              <span class="mini-tag">DFS / Mesh</span>
+              <span class="mini-tag">AWDL 149 信道</span>
+              <span class="mini-tag">漫游 &amp; 房间打点</span>
+              <span class="mini-tag">USB3/蓝牙共存</span>
             </div>
           </article>
 
@@ -1682,11 +1682,12 @@
             <div class="feature-icon fi-purple">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 17l6-6-6-6"/><path d="M12 19h8"/></svg>
             </div>
-            <h3>代理与路由深度分析</h3>
-            <p>自动检测 TUN 虚拟网卡、系统 HTTP/HTTPS/SOCKS 代理与活跃代理客户端，支持通过物理网卡直测多家公共与 DHCP DNS 解析延迟对比。</p>
+            <h3>代理、路由与 DNS 安全解析</h3>
+            <p>自动识别 TUN、系统代理与客户端，对比物理直出与代理分段耗时；支持 NXDOMAIN 劫持/域名污染比对，以及阿里/腾讯/Cloudflare/Google/Quad9 的 DoH 与 DoT (TCP:853) 加密测速。</p>
             <div class="feature-tags">
               <span class="mini-tag">TUN / 系统代理</span>
-              <span class="mini-tag">物理网卡 DNS 测速</span>
+              <span class="mini-tag">DNS 劫持检测</span>
+              <span class="mini-tag">DoH / DoT 测速</span>
             </div>
           </article>
 
@@ -1694,12 +1695,12 @@
             <div class="feature-icon fi-ok">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
             </div>
-            <h3>隐私与泄漏检测</h3>
-            <p>一键并发运行 DNS 泄漏检查、浏览器 WebRTC + Go 原生 UDP STUN 探测与 IPv6 旁路检测，快速发现分流遗漏导致的真实 IP 暴露。</p>
+            <h3>隐私泄漏与代理出口纯净度</h3>
+            <p>并发运行 DNS 泄漏、WebRTC + 原生 UDP STUN 探测与 IPv6 旁路检测；新增代理出口 ASN 识别（家宽 vs 机房 IP）与 OpenAI / Claude / GitHub / YouTube / Netflix 可达性矩阵。</p>
             <div class="feature-tags">
-              <span class="mini-tag">DNS 泄漏</span>
-              <span class="mini-tag">WebRTC / UDP STUN</span>
-              <span class="mini-tag">IPv6 旁路</span>
+              <span class="mini-tag">DNS / STUN / IPv6</span>
+              <span class="mini-tag">家宽 vs 机房 IP</span>
+              <span class="mini-tag">AI/流媒体可达</span>
             </div>
           </article>
 
@@ -1707,12 +1708,12 @@
             <div class="feature-icon fi-warn">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
             </div>
-            <h3>带宽、缓冲膨胀与多 VPS 测速</h3>
-            <p>集成 Apple networkQuality RPM 响应性与缓冲膨胀评级、IP_BOUND_IF 物理旁路测速，并支持 SSH 密钥/密码直连多台 VPS 评估延迟毛刺与单/多流吞吐。</p>
+            <h3>带宽、内网吞吐与多 VPS 测速</h3>
+            <p>集成 Apple networkQuality RPM 缓冲膨胀评级、物理旁路测速、多 VPS 直连稳定性/吞吐对比，以及内置轻量局域网 HTTP 测速服务端（/ping, /download, /upload）与 iPerf3 实测 Wi-Fi PHY 效率。</p>
             <div class="feature-tags">
-              <span class="mini-tag">networkQuality</span>
+              <span class="mini-tag">缓冲膨胀 RPM</span>
+              <span class="mini-tag">局域网内网测速</span>
               <span class="mini-tag">多 VPS 对比</span>
-              <span class="mini-tag">CV% 稳定性</span>
             </div>
           </article>
 
@@ -1721,11 +1722,12 @@
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
             </div>
             <h3>深度链路实验室 (Lab)</h3>
-            <p>提供 1Hz 实时三路抖动波形、绕过代理的 MTR 逐跳追踪、Path MTU 黑洞探测、局域网 ARP 设备与厂商扫描、本机代理端口自动发现与并发测速。</p>
+            <p>集成 1Hz 三路抖动波形、免 root 进程级实时流量监控（nettop+lsof）、NAT 类型/双重 NAT/CGNAT 穿透检测、单域名全链路体检（DNS+TLS+HTTP/3）、MTR、Path MTU 与代理端口测速。</p>
             <div class="feature-tags">
-              <span class="mini-tag">1Hz 抖动波形</span>
+              <span class="mini-tag">进程实时流量</span>
+              <span class="mini-tag">NAT &amp; CGNAT</span>
+              <span class="mini-tag">单域名体检</span>
               <span class="mini-tag">MTR &amp; MTU</span>
-              <span class="mini-tag">ARP &amp; 端口测速</span>
             </div>
           </article>
 
@@ -1733,11 +1735,11 @@
             <div class="feature-icon fi-danger">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
             </div>
-            <h3>隐藏设备与入住安全排查</h3>
-            <p>整合动态子网 ARP + SSDP/ONVIF 发现、<code>IP_BOUND_IF</code> 并发探测 554/8554/34567/37777 视频端口与 Banner、可疑 Wi-Fi 热点与可选 BLE 蓝牙实时 RSSI 追踪，支持标记我的设备、物理红外排查清单与 Markdown 留证导出。</p>
+            <h3>隐藏设备与公共 Wi-Fi 安全排查</h3>
+            <p>扫描同网段陌生设备与 554/ONVIF 监控端口、可疑热点与 BLE 蓝牙信号追踪，并新增公共 Wi-Fi 加密评估、Captive Portal 门户劫持、TLS 中间人校验与 6 端口出向防火墙矩阵。</p>
             <div class="feature-tags">
               <span class="mini-tag">554 RTSP / ONVIF</span>
-              <span class="mini-tag">可疑热点 &amp; BLE</span>
+              <span class="mini-tag">公共 Wi-Fi 安全</span>
               <span class="mini-tag">RSSI 信号追踪</span>
               <span class="mini-tag">物理排查清单</span>
             </div>
@@ -1749,13 +1751,13 @@
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
               </div>
               <div>
-                <h3>工具箱与优化前后快照对比</h3>
-                <p>内置安全网络清理动作，自动保留最近 5 次全面诊断快照用于调优前后效果对比，并支持通过菜单或快捷键 <span class="mono">Cmd+E</span> 一键复制或导出完整 Markdown 诊断报告。</p>
+                <h3>后台守护监控、持久化历史趋势与工具箱</h3>
+                <p>支持开启按需轻量后台巡检，仅在断网、丢包、跳 Ping 尖峰或 Wi-Fi 切频时记录事件并发送系统预警；诊断历史跨重启自动保存（最多 60 次），支持标注标签、SVG 趋势折线图与 <span class="mono">Cmd+E</span> 导出报告。</p>
               </div>
             </div>
             <div class="feature-tags" style="margin-top:0; flex-shrink:0;">
-              <span class="mini-tag">5 次历史快照</span>
-              <span class="mini-tag">一键安全清理</span>
+              <span class="mini-tag">后台异常守护</span>
+              <span class="mini-tag">60 次历史趋势</span>
               <span class="mini-tag">Markdown 导出</span>
             </div>
           </article>
@@ -1769,7 +1771,7 @@
         <div class="section-head">
           <div class="section-kicker">Architecture &amp; Privacy</div>
           <h2 class="section-title">轻量原生架构，告别百兆臃肿桌面壳</h2>
-          <p class="section-desc">Go 并发网络引擎 + Swift 原生硬件探测 + MyGo 轻量级窗口框架，整包仅 5.3 MB。</p>
+          <p class="section-desc">Go 并发网络引擎 + Swift 原生硬件探测 + MyGo 轻量级窗口框架，整包仅 5.6 MB。</p>
         </div>
 
         <div class="arch-grid">
@@ -1806,28 +1808,28 @@
         <div class="download-box">
           <div>
             <div class="section-kicker" style="text-align:left;">Download &amp; Install</div>
-            <h2>下载 NetLens v1.1.0</h2>
+            <h2>下载 NetLens v1.2.0</h2>
             <p class="download-meta">
-              适用于 macOS 14.0 (Sonoma) 及以上版本 · Apple Silicon (arm64) 原生构建 · DMG 安装包仅 5.3 MB。
+              适用于 macOS 14.0 (Sonoma) 及以上版本 · Apple Silicon (arm64) 原生构建 · DMG 安装包仅 5.6 MB。
             </p>
             <div style="display:flex; gap:12px; flex-wrap:wrap;">
-              <a class="btn btn-primary btn-lg" href="https://github.com/Ella668/netlens/releases/download/v1.1.0/netlens-1.1.0-arm64.dmg">
+              <a class="btn btn-primary btn-lg" href="https://github.com/Ella668/netlens/releases/download/v1.2.0/netlens-1.2.0-arm64.dmg">
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
                   <polyline points="7 10 12 15 17 10"></polyline>
                   <line x1="12" y1="15" x2="12" y2="3"></line>
                 </svg>
-                下载 netlens-1.1.0-arm64.dmg
+                下载 netlens-1.2.0-arm64.dmg
               </a>
               <a class="btn btn-lg" href="https://github.com/Ella668/netlens" target="_blank" rel="noopener">查看 GitHub 仓库</a>
             </div>
 
             <div class="checksum-box">
               <div class="checksum-label">
-                <span>SHA-256 校验值 (netlens-1.1.0-arm64.dmg)</span>
-                <button class="copy-btn" type="button" data-copy="438dc00cf0639878035515753a84df37a5c2f77d418c6b0aaf11300409fe3e2f">复制校验值</button>
+                <span>SHA-256 校验值 (netlens-1.2.0-arm64.dmg)</span>
+                <button class="copy-btn" type="button" data-copy="2f16a8947273f36597da9d92576c461fa1f9710c9f7fb63b5b2ca29f50cef710">复制校验值</button>
               </div>
-              <div class="code-row">438dc00cf0639878035515753a84df37a5c2f77d418c6b0aaf11300409fe3e2f</div>
+              <div class="code-row">2f16a8947273f36597da9d92576c461fa1f9710c9f7fb63b5b2ca29f50cef710</div>
             </div>
           </div>
 
@@ -1861,7 +1863,7 @@ cd netlens &amp;&amp; bun install &amp;&amp; bun run build</pre>
       <div class="footer-links">
         <a href="#preview">交互预览</a>
         <a href="#features">核心能力</a>
-        <a href="#download">下载 v1.1.0</a>
+        <a href="#download">下载 v1.2.0</a>
         <a href="https://github.com/Ella668/netlens" target="_blank" rel="noopener">GitHub</a>
       </div>
     </div>

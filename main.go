@@ -6,10 +6,15 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo"
+
+	"netlens/internal/netdiag"
 )
 
 // MenuAction notifies the active window when a menu item shortcut is triggered.
 var MenuAction = mygo.NewEvent[string]("menu-action")
+
+// WatchdogUpdate streams background anomaly watchdog status snapshots to the active window.
+var WatchdogUpdate = mygo.NewEvent[netdiag.WatchdogStatus]("watchdog-update")
 
 func main() {
 	debug.SetGCPercent(50)
@@ -24,6 +29,28 @@ func main() {
 	var (
 		mu      sync.Mutex
 		mainWin *mygo.Window
+	)
+
+	svc.setWatchdogCallbacks(
+		func(st netdiag.WatchdogStatus) {
+			mu.Lock()
+			w := mainWin
+			mu.Unlock()
+			if w != nil {
+				_ = WatchdogUpdate.Emit(w, st)
+			}
+		},
+		func(ev netdiag.WatchdogEvent) {
+			if !app.IsReady() {
+				return
+			}
+			n := mygo.NewNotification(mygo.NotificationOptions{
+				Title:    "NetLens 网络异常预警",
+				Subtitle: ev.Title,
+				Body:     ev.Detail,
+			})
+			_ = n.Show()
+		},
 	)
 
 	openWindow := func() {

@@ -4,15 +4,22 @@ import {
   events,
   type AnalyzeOptions,
   type CameraGuardProgress,
+  type DNSSecurityReport,
   type DiagProgress,
   type FullReport,
+  type HistoryEntry,
   type JitterSample,
+  type LANSpeedOptions,
+  type ProcessTrafficSnapshot,
   type ProxyPortSpec,
   type SignalSample,
   type SpeedResult,
   type VPSBenchProgress,
   type VPSNodeSpec,
+  type WatchdogOptions,
+  type WatchdogStatus,
   type WiFiReport,
+  type WiFiRoamSample,
 } from "./mygo";
 import { esc, fmtTime } from "./components/helpers";
 import { NAV_ICONS, UI_ICONS } from "./components/icons";
@@ -39,7 +46,11 @@ interface AppState {
   progress: DiagProgress;
   report: FullReport | null;
   standaloneWiFi: WiFiReport | null;
-  history: FullReport[];
+  history: HistoryEntry[];
+  editingHistoryId: string;
+  watchdogStatus: WatchdogStatus;
+  watchdogOptions: WatchdogOptions;
+  dnsSecState: { running: boolean; report: DNSSecurityReport | null };
   wifiState: WiFiViewState;
   speedState: SpeedViewState;
   privacyState: PrivacyViewState;
@@ -122,9 +133,31 @@ const state: AppState = {
   report: null,
   standaloneWiFi: null,
   history: [],
+  editingHistoryId: "",
+  watchdogStatus: {
+    running: false,
+    intervalSec: 10,
+    notifyOnAlert: true,
+    checksRun: 0,
+    anomalyCount: 0,
+    lastGatewayMs: 0,
+    lastIspMs: 0,
+    lastOnline: false,
+    recentEvents: [],
+  },
+  watchdogOptions: { intervalSec: 10, notifyOnAlert: true },
+  dnsSecState: { running: false, report: null },
   wifiState: {
+    subTab: "spectrum",
     selectedBand: "5GHz",
-    options: { targetWidth5G: 0, includeDFS: false, meshRepeaterMode: false },
+    options: { targetWidth5G: 0, includeDFS: false, meshRepeaterMode: false, preferAwdlChannel: 0 },
+    awdlReport: null,
+    awdlChecking: false,
+    rfCoexReport: null,
+    roamRunning: false,
+    roamDuration: 120,
+    roamSamples: [],
+    roamPins: [],
   },
   speedState: {
     subTab: "nq",
@@ -146,17 +179,33 @@ const state: AppState = {
     vpsRunning: false,
     vpsProgress: { step: "", percent: 0, detail: "" },
     vpsReport: null,
+    lanServerPort: 18999,
+    lanServerInfo: null,
+    lanOptions: { mode: "netlens", target: "127.0.0.1:18999", durationSec: 5, streams: 2 },
+    lanRunning: false,
+    lanReport: null,
   },
   privacyState: {
     running: false,
     report: null,
     webrtc: null,
+    egressRunning: false,
+    egressReport: null,
   },
   labState: {
     subTab: "monitor",
     monitorRunning: false,
     monitorDuration: 30,
     samples: [],
+    trafficRunning: false,
+    trafficDuration: 60,
+    trafficFilter: "",
+    trafficSnapshot: null,
+    natRunning: false,
+    natReport: null,
+    domainRunning: false,
+    domainTarget: "github.com",
+    domainReport: null,
     mtrRunning: false,
     mtrTarget: "223.5.5.5",
     mtrBypass: true,
@@ -191,11 +240,15 @@ const state: AppState = {
     trackTargetId: "",
     trackTargetName: "",
     trackSamples: [],
+    publicWifiRunning: false,
+    publicWifiReport: null,
   },
 };
 
 let activeMonitorChannel: Channel<JitterSample> | null = null;
 let activeTrackChannel: Channel<SignalSample> | null = null;
+let activeTrafficChannel: Channel<ProcessTrafficSnapshot> | null = null;
+let activeRoamChannel: Channel<WiFiRoamSample> | null = null;
 
 const NAV_ITEMS: Array<{ id: TabID; label: string; sub: string; group: "core" | "tools"; icon: string }> = [
   {
@@ -298,7 +351,17 @@ async function runFullDiagnosis(): Promise<void> {
     );
     state.report = rep;
     state.standaloneWiFi = rep.wifi;
-    state.history = [rep, ...state.history.map((h) => ({ ...h, markdown: "" }))].slice(0, 5);
+    state.wifiState.awdlReport = rep.diag.awdl ?? null;
+    state.wifiState.rfCoexReport = rep.diag.rfCoex ?? null;
+    state.wifiState.options = {
+      ...state.wifiState.options,
+      preferAwdlChannel: rep.diag.awdl?.affected ? rep.diag.awdl.recommendedChannel : 0,
+    };
+    try {
+      state.history = await NetLensService.getHistory();
+    } catch {
+      // ignore history refresh failure
+    }
     if (rep.wifi.interface.connected && (rep.wifi.interface.band === "2.4GHz" || rep.wifi.interface.band === "5GHz" || rep.wifi.interface.band === "6GHz")) {
       state.wifiState.selectedBand = rep.wifi.interface.band;
     }
@@ -313,7 +376,24 @@ async function runFullDiagnosis(): Promise<void> {
 async function rescanWiFi(): Promise<void> {
   try {
     showToast("正在扫描周边 Wi-Fi…");
-    const wifiRep = await NetLensService.scanWiFi(state.wifiState.options);
+    let wifiRep = await NetLensService.scanWiFi(state.wifiState.options);
+    const awdlSocialCh = state.wifiState.awdlReport?.awdlSocialChannel || 149;
+    if (wifiRep.interface.connected && wifiRep.interface.band === "5GHz" && wifiRep.interface.channel === awdlSocialCh) {
+      state.wifiState.options = { ...state.wifiState.options, preferAwdlChannel: 0 };
+      if (state.wifiState.awdlReport?.affected) {
+        state.wifiState.awdlReport = {
+          ...state.wifiState.awdlReport,
+          status: "aligned",
+          impactLevel: "none",
+          affected: false,
+          recommendedChannel: 0,
+          wifiChannel: awdlSocialCh,
+          title: `Wi-Fi 与隔空投送已同频运行（信道 ${awdlSocialCh}）`,
+          summary: `当前 Wi-Fi 已切换至 5GHz 信道 ${awdlSocialCh}，与隔空投送 (AWDL) 同频运行。`,
+        };
+        wifiRep = await NetLensService.reanalyzeWiFi(state.wifiState.options);
+      }
+    }
     state.standaloneWiFi = wifiRep;
     if (state.report) {
       state.report = { ...state.report, wifi: wifiRep };
@@ -322,6 +402,36 @@ async function rescanWiFi(): Promise<void> {
     showToast("Wi-Fi 扫描完成");
   } catch (err) {
     showToast("Wi-Fi 扫描失败: " + errMsg(err));
+  }
+}
+
+async function runAWDLCheck(): Promise<void> {
+  if (state.wifiState.awdlChecking) return;
+  state.wifiState.awdlChecking = true;
+  render();
+  try {
+    const res = await NetLensService.runAWDLCheck(state.wifiState.options);
+    state.wifiState.awdlReport = res.awdl;
+    state.wifiState.options = {
+      ...state.wifiState.options,
+      preferAwdlChannel: res.awdl.affected ? res.awdl.recommendedChannel : 0,
+    };
+    if (res.wifi) {
+      state.standaloneWiFi = res.wifi;
+      if (state.report) {
+        state.report = {
+          ...state.report,
+          wifi: res.wifi,
+          diag: { ...state.report.diag, awdl: res.awdl },
+        };
+      }
+    }
+    showToast(res.awdl.title);
+  } catch (err) {
+    showToast("隔空投送检测失败: " + errMsg(err));
+  } finally {
+    state.wifiState.awdlChecking = false;
+    render();
   }
 }
 
@@ -515,6 +625,205 @@ function stopJitterMonitor(): void {
     activeMonitorChannel = null;
   }
   state.labState.monitorRunning = false;
+  render();
+}
+
+async function startTrafficMonitor(durationSec: number): Promise<void> {
+  if (state.labState.trafficRunning) return;
+  state.labState.trafficRunning = true;
+  state.labState.trafficDuration = durationSec;
+  render();
+
+  const ch = new Channel<ProcessTrafficSnapshot>((snap) => {
+    state.labState.trafficSnapshot = snap;
+    if (state.tab === "lab" && state.labState.subTab === "traffic") {
+      const inp = document.querySelector<HTMLInputElement>("#inp-traffic-filter");
+      const wasFocused = inp && document.activeElement === inp;
+      const selStart = inp?.selectionStart ?? null;
+      render();
+      if (wasFocused) {
+        const nextInp = document.querySelector<HTMLInputElement>("#inp-traffic-filter");
+        if (nextInp) {
+          nextInp.focus();
+          if (selStart !== null) nextInp.setSelectionRange(selStart, selStart);
+        }
+      }
+    }
+  });
+  activeTrafficChannel = ch;
+
+  try {
+    await NetLensService.startTrafficMonitor(durationSec, ch);
+  } catch (err) {
+    if (!errMsg(err).toLowerCase().includes("cancel")) {
+      showToast("流量监控结束: " + errMsg(err));
+    }
+  } finally {
+    activeTrafficChannel = null;
+    state.labState.trafficRunning = false;
+    render();
+  }
+}
+
+function stopTrafficMonitor(): void {
+  if (activeTrafficChannel) {
+    activeTrafficChannel.close();
+    activeTrafficChannel = null;
+  }
+  void NetLensService.stopTrafficMonitor().catch(() => {});
+  state.labState.trafficRunning = false;
+  render();
+}
+
+async function runNATTest(): Promise<void> {
+  if (state.labState.natRunning) return;
+  state.labState.natRunning = true;
+  render();
+  try {
+    state.labState.natReport = await NetLensService.runNATTest();
+  } catch (err) {
+    showToast("NAT 检测失败: " + errMsg(err));
+  } finally {
+    state.labState.natRunning = false;
+    render();
+  }
+}
+
+async function runDNSSecurityCheck(): Promise<void> {
+  if (state.dnsSecState.running) return;
+  state.dnsSecState.running = true;
+  render();
+  try {
+    state.dnsSecState.report = await NetLensService.runDNSSecurityCheck();
+  } catch (err) {
+    showToast("DNS 安全检测失败: " + errMsg(err));
+  } finally {
+    state.dnsSecState.running = false;
+    render();
+  }
+}
+
+async function inspectDomain(target: string): Promise<void> {
+  if (state.labState.domainRunning) return;
+  state.labState.domainRunning = true;
+  state.labState.domainTarget = target;
+  render();
+  try {
+    state.labState.domainReport = await NetLensService.inspectDomain(target);
+  } catch (err) {
+    showToast("域名体检失败: " + errMsg(err));
+  } finally {
+    state.labState.domainRunning = false;
+    render();
+  }
+}
+
+async function runPublicWiFiCheck(): Promise<void> {
+  if (state.guardState.publicWifiRunning) return;
+  state.guardState.publicWifiRunning = true;
+  render();
+  try {
+    state.guardState.publicWifiReport = await NetLensService.runPublicWiFiCheck();
+  } catch (err) {
+    showToast("公共 Wi-Fi 安全检测失败: " + errMsg(err));
+  } finally {
+    state.guardState.publicWifiRunning = false;
+    render();
+  }
+}
+
+async function runEgressCheck(): Promise<void> {
+  if (state.privacyState.egressRunning) return;
+  state.privacyState.egressRunning = true;
+  render();
+  try {
+    state.privacyState.egressReport = await NetLensService.runEgressQualityCheck();
+  } catch (err) {
+    showToast("出口质量检测失败: " + errMsg(err));
+  } finally {
+    state.privacyState.egressRunning = false;
+    render();
+  }
+}
+
+async function startLANSpeedServer(port: number): Promise<void> {
+  state.speedState.lanServerPort = port;
+  try {
+    state.speedState.lanServerInfo = await NetLensService.startLANSpeedServer(port);
+    if (state.speedState.lanServerInfo.running && state.speedState.lanServerInfo.urls[0]) {
+      state.speedState.lanOptions.target = state.speedState.lanServerInfo.urls[0];
+    }
+  } catch (err) {
+    showToast("启动内网测速服务端失败: " + errMsg(err));
+  }
+  render();
+}
+
+function stopLANSpeedServer(): void {
+  void NetLensService.stopLANSpeedServer()
+    .then((info) => {
+      state.speedState.lanServerInfo = info;
+      render();
+    })
+    .catch(() => {});
+}
+
+async function runLANSpeedTest(opts: LANSpeedOptions): Promise<void> {
+  if (state.speedState.lanRunning) return;
+  state.speedState.lanRunning = true;
+  state.speedState.lanOptions = opts;
+  render();
+  try {
+    state.speedState.lanReport = await NetLensService.runLANSpeedTest(opts);
+  } catch (err) {
+    showToast("局域网测速失败: " + errMsg(err));
+  } finally {
+    state.speedState.lanRunning = false;
+    render();
+  }
+}
+
+async function startWiFiRoamMonitor(durationSec: number): Promise<void> {
+  if (state.wifiState.roamRunning) return;
+  state.wifiState.roamRunning = true;
+  state.wifiState.roamDuration = durationSec;
+  state.wifiState.roamSamples = [];
+  render();
+
+  const ch = new Channel<WiFiRoamSample>((sample) => {
+    state.wifiState.roamSamples = [...state.wifiState.roamSamples, sample];
+    if (state.tab === "wifi" && state.wifiState.subTab === "roam") {
+      const inp = document.querySelector<HTMLInputElement>("#inp-roam-room");
+      const val = inp?.value ?? "";
+      const wasFocused = inp && document.activeElement === inp;
+      render();
+      const nextInp = document.querySelector<HTMLInputElement>("#inp-roam-room");
+      if (nextInp && val) nextInp.value = val;
+      if (wasFocused) nextInp?.focus();
+    }
+  });
+  activeRoamChannel = ch;
+
+  try {
+    await NetLensService.startWiFiRoamMonitor(durationSec, ch);
+  } catch (err) {
+    if (!errMsg(err).toLowerCase().includes("cancel")) {
+      showToast("漫游追踪结束: " + errMsg(err));
+    }
+  } finally {
+    activeRoamChannel = null;
+    state.wifiState.roamRunning = false;
+    render();
+  }
+}
+
+function stopWiFiRoamMonitor(): void {
+  if (activeRoamChannel) {
+    activeRoamChannel.close();
+    activeRoamChannel = null;
+  }
+  void NetLensService.stopWiFiRoamMonitor().catch(() => {});
+  state.wifiState.roamRunning = false;
   render();
 }
 
@@ -919,7 +1228,7 @@ function render(): void {
             ${UI_ICONS.collapse}
             <span class="nav-label">${state.sidebarCollapsed ? "展开" : "收起侧边栏"}</span>
           </button>
-          <div class="sidebar-ver mono">v1.1.0</div>
+          <div class="sidebar-ver mono">v1.2.0</div>
         </div>
       </aside>
 
@@ -930,6 +1239,14 @@ function render(): void {
             <div class="topbar-sub">${esc(contextSub)}</div>
           </div>
           <div class="topbar-actions">
+            ${
+              state.watchdogStatus.running
+                ? `<button class="mode-pill ${state.watchdogStatus.anomalyCount > 0 ? "warn" : "direct"}" id="btn-wd-pill" title="查看后台守护监控与异常事件">
+                    <span class="dot ${state.watchdogStatus.anomalyCount > 0 ? "warn" : "ok"}"></span>
+                    <span>守护中${state.watchdogStatus.anomalyCount > 0 ? ` · ${state.watchdogStatus.anomalyCount} 异常` : ""}</span>
+                  </button>`
+                : ""
+            }
             <button class="mode-pill ${modePillClass}" id="btn-mode-pill" title="查看代理与路由详情">
               <span class="dot ${modePillDot}"></span>
               <span>${esc(modePillLabel)}</span>
@@ -976,6 +1293,10 @@ function render(): void {
     state.tab = "proxy";
     render();
   });
+  app.querySelector("#btn-wd-pill")?.addEventListener("click", () => {
+    state.tab = "toolbox";
+    render();
+  });
 
   app.querySelectorAll<HTMLButtonElement>(".nav-item").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -1008,14 +1329,46 @@ function render(): void {
         viewContainer,
         state.report?.wifi ?? state.standaloneWiFi,
         state.wifiState,
-        () => void rescanWiFi(),
-        (opts) => void reanalyzeWiFi(opts),
-        (band) => {
-          state.wifiState.selectedBand = band;
-          render();
-        },
-        (a, p) => void handleAction(a, p),
         state.report?.diag.proxy.routing.physicalGateway ?? "",
+        {
+          onSubTab: (sub) => {
+            state.wifiState.subTab = sub;
+            render();
+          },
+          onRescan: () => void rescanWiFi(),
+          onOptionsChange: (opts) => void reanalyzeWiFi(opts),
+          onBandChange: (band) => {
+            state.wifiState.selectedBand = band;
+            render();
+          },
+          onAction: (a, p) => void handleAction(a, p),
+          onCheckAWDL: () => void runAWDLCheck(),
+          onStartRoam: (dur) => void startWiFiRoamMonitor(dur),
+          onStopRoam: () => stopWiFiRoamMonitor(),
+          onAddRoamPin: (room) => {
+            const latest = state.wifiState.roamSamples[state.wifiState.roamSamples.length - 1];
+            if (!latest || !latest.connected) return;
+            state.wifiState.roamPins = [
+              ...state.wifiState.roamPins,
+              {
+                room,
+                timestamp: latest.timestamp,
+                band: latest.band,
+                channel: latest.channel,
+                channelWidth: latest.channelWidth,
+                bssid: latest.bssid,
+                rssi: latest.rssi,
+                snr: latest.snr,
+                txRate: latest.txRate,
+              },
+            ];
+            render();
+          },
+          onClearRoamPins: () => {
+            state.wifiState.roamPins = [];
+            render();
+          },
+        },
       );
       break;
     case "proxy":
@@ -1025,10 +1378,17 @@ function render(): void {
         () => void rebenchDNS(),
         (a, p) => void handleAction(a, p),
         () => void runFullDiagnosis(),
+        state.dnsSecState,
+        () => void runDNSSecurityCheck(),
       );
       break;
     case "privacy":
-      renderPrivacyView(viewContainer, state.privacyState, () => void runLeakCheck());
+      renderPrivacyView(
+        viewContainer,
+        state.privacyState,
+        () => void runLeakCheck(),
+        () => void runEgressCheck(),
+      );
       break;
     case "speed":
       renderSpeedView(viewContainer, state.speedState, {
@@ -1067,6 +1427,9 @@ function render(): void {
         },
         onCopyVPSMarkdown: () => void copyVPSMarkdown(),
         onExportVPSMarkdown: () => void exportVPSMarkdown(),
+        onStartLANServer: (port) => void startLANSpeedServer(port),
+        onStopLANServer: () => stopLANSpeedServer(),
+        onRunLANSpeed: (opts) => void runLANSpeedTest(opts),
       });
       break;
     case "lab":
@@ -1077,6 +1440,20 @@ function render(): void {
         },
         onStartMonitor: (dur) => void startJitterMonitor(dur),
         onStopMonitor: () => stopJitterMonitor(),
+        onStartTraffic: (dur) => void startTrafficMonitor(dur),
+        onStopTraffic: () => stopTrafficMonitor(),
+        onTrafficFilter: (filter) => {
+          state.labState.trafficFilter = filter;
+          render();
+          const nextInp = document.querySelector<HTMLInputElement>("#inp-traffic-filter");
+          if (nextInp) {
+            nextInp.focus();
+            const len = nextInp.value.length;
+            nextInp.setSelectionRange(len, len);
+          }
+        },
+        onRunNAT: () => void runNATTest(),
+        onInspectDomain: (target) => void inspectDomain(target),
         onRunMTR: (t, b) => void runMTR(t, b),
         onRunMTU: (t) => void runMTU(t),
         onScanLAN: () => void scanLAN(),
@@ -1167,16 +1544,72 @@ function render(): void {
         onOpenLocationSettings: () => void handleAction("open_location_settings", ""),
         onOpenBluetoothSettings: () => void handleAction("open_bluetooth_settings", ""),
         onOpenLocalNetworkSettings: () => void handleAction("open_local_network_settings", ""),
+        onRunPublicWiFi: () => void runPublicWiFiCheck(),
       });
       break;
     case "toolbox":
       renderToolboxView(
         viewContainer,
-        state.report,
-        state.history,
-        (a, p) => void handleAction(a, p),
-        () => void copyMarkdown(),
-        () => void exportMarkdown(),
+        {
+          report: state.report,
+          history: state.history,
+          editingHistoryId: state.editingHistoryId,
+          watchdogStatus: state.watchdogStatus,
+          watchdogOptions: state.watchdogOptions,
+        },
+        {
+          onAction: (a, p) => void handleAction(a, p),
+          onCopyMarkdown: () => void copyMarkdown(),
+          onExportMarkdown: () => void exportMarkdown(),
+          onStartWatchdog: (opts) => {
+            state.watchdogOptions = opts;
+            void NetLensService.startWatchdog(opts)
+              .then((st) => {
+                state.watchdogStatus = st;
+                render();
+                showToast("已开启后台守护监控");
+              })
+              .catch((err) => showToast("启动守护失败: " + errMsg(err)));
+          },
+          onStopWatchdog: () => {
+            void NetLensService.stopWatchdog()
+              .then((st) => {
+                state.watchdogStatus = st;
+                render();
+                showToast("已停止后台守护监控");
+              })
+              .catch(() => {});
+          },
+          onClearWatchdogEvents: () => {
+            void NetLensService.clearWatchdogEvents().then((st) => {
+              state.watchdogStatus = st;
+              render();
+            });
+          },
+          onStartEditHistoryLabel: (id) => {
+            state.editingHistoryId = state.editingHistoryId === id ? "" : id;
+            render();
+          },
+          onSaveHistoryLabel: (id, label) => {
+            state.editingHistoryId = "";
+            void NetLensService.labelHistoryEntry(id, label).then((entries) => {
+              state.history = entries;
+              render();
+            });
+          },
+          onDeleteHistoryEntry: (id) => {
+            void NetLensService.deleteHistoryEntry(id).then((entries) => {
+              state.history = entries;
+              render();
+            });
+          },
+          onClearHistory: () => {
+            void NetLensService.clearHistory().then(() => {
+              state.history = [];
+              render();
+            });
+          },
+        },
       );
       break;
   }
@@ -1190,9 +1623,33 @@ events.menuAction.on((action) => {
   }
 });
 
+events.watchdogUpdate.on((st) => {
+  state.watchdogStatus = st;
+  if (state.tab === "toolbox" || st.running) {
+    render();
+  }
+});
+
+void Promise.all([
+  NetLensService.getHistory().then((entries) => {
+    state.history = entries;
+  }),
+  NetLensService.getWatchdogStatus().then((st) => {
+    state.watchdogStatus = st;
+  }),
+])
+  .then(() => {
+    render();
+  })
+  .catch(() => {});
+
 window.addEventListener("beforeunload", () => {
   stopJitterMonitor();
   stopSignalTrack();
+  stopTrafficMonitor();
+  stopWiFiRoamMonitor();
+  stopLANSpeedServer();
+  void NetLensService.stopWatchdog().catch(() => {});
 });
 
 render();

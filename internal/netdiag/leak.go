@@ -630,21 +630,27 @@ func buildSTUNBindingRequest() ([]byte, [12]byte, error) {
 	return pkt, txID, nil
 }
 
-// parseSTUNBindingResponse decodes XOR-MAPPED-ADDRESS (0x0020) or MAPPED-ADDRESS (0x0001) from RFC 5389 responses.
+// parseSTUNBindingResponse decodes XOR-MAPPED-ADDRESS (0x0020) or MAPPED-ADDRESS (0x0001) IP from RFC 5389 responses.
 func parseSTUNBindingResponse(pkt []byte, expectedTxID [12]byte) (string, error) {
+	ip, _, err := parseSTUNBindingAddrPort(pkt, expectedTxID)
+	return ip, err
+}
+
+// parseSTUNBindingAddrPort decodes mapped IPv4 address and port from RFC 5389 Binding Success responses.
+func parseSTUNBindingAddrPort(pkt []byte, expectedTxID [12]byte) (string, int, error) {
 	if len(pkt) < 20 {
-		return "", fmt.Errorf("STUN 响应过短")
+		return "", 0, fmt.Errorf("STUN 响应过短")
 	}
 	msgType := binary.BigEndian.Uint16(pkt[0:2])
 	if msgType != 0x0101 {
-		return "", fmt.Errorf("非 STUN Binding Success 响应: 0x%04x", msgType)
+		return "", 0, fmt.Errorf("非 STUN Binding Success 响应: 0x%04x", msgType)
 	}
 	if binary.BigEndian.Uint32(pkt[4:8]) != stunMagicCookie {
-		return "", fmt.Errorf("STUN Magic Cookie 不匹配")
+		return "", 0, fmt.Errorf("STUN Magic Cookie 不匹配")
 	}
 	for i := 0; i < 12; i++ {
 		if pkt[8+i] != expectedTxID[i] {
-			return "", fmt.Errorf("STUN Transaction ID 不匹配")
+			return "", 0, fmt.Errorf("STUN Transaction ID 不匹配")
 		}
 	}
 
@@ -652,6 +658,7 @@ func parseSTUNBindingResponse(pkt []byte, expectedTxID [12]byte) (string, error)
 	end := minInt(len(pkt), 20+msgLen)
 	off := 20
 	var fallbackIP string
+	var fallbackPort int
 
 	for off+4 <= end {
 		attrType := binary.BigEndian.Uint16(pkt[off : off+2])
@@ -667,13 +674,16 @@ func parseSTUNBindingResponse(pkt []byte, expectedTxID [12]byte) (string, error)
 			if len(val) >= 8 && val[1] == 0x01 { // IPv4
 				cookieBytes := make([]byte, 4)
 				binary.BigEndian.PutUint32(cookieBytes, stunMagicCookie)
+				port := int(binary.BigEndian.Uint16(val[2:4]) ^ uint16(stunMagicCookie>>16))
 				ip := net.IPv4(val[4]^cookieBytes[0], val[5]^cookieBytes[1], val[6]^cookieBytes[2], val[7]^cookieBytes[3])
-				return ip.String(), nil
+				return ip.String(), port, nil
 			}
 		case 0x0001: // MAPPED-ADDRESS
 			if len(val) >= 8 && val[1] == 0x01 {
+				port := int(binary.BigEndian.Uint16(val[2:4]))
 				ip := net.IPv4(val[4], val[5], val[6], val[7])
 				fallbackIP = ip.String()
+				fallbackPort = port
 			}
 		}
 
@@ -683,7 +693,7 @@ func parseSTUNBindingResponse(pkt []byte, expectedTxID [12]byte) (string, error)
 	}
 
 	if fallbackIP != "" {
-		return fallbackIP, nil
+		return fallbackIP, fallbackPort, nil
 	}
-	return "", fmt.Errorf("STUN 响应未包含 IPv4 地址属性")
+	return "", 0, fmt.Errorf("STUN 响应未包含 IPv4 地址属性")
 }

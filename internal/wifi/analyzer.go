@@ -495,6 +495,42 @@ func analyze24GHz(iface InterfaceInfo, networks []NetworkAP) BandAnalysis {
 	}
 }
 
+func eval5GHzChannel(ch, effWidth int, aps5 []NetworkAP) (cFreq, lo, hi, score, coCount, overlapCount, meshCount, maxRSSI int, interference float64) {
+	cFreq, lo, hi = ChannelFreqRange("5GHz", ch, effWidth)
+	maxRSSI = -100
+
+	for _, ap := range aps5 {
+		if ap.IsSelf || ap.IsMeshSibling {
+			if ap.IsMeshSibling && ap.Channel == ch {
+				meshCount++
+			}
+			continue
+		}
+		apLo, apHi := ap.LowFreqMHz, ap.HighFreqMHz
+		if apLo == 0 || apHi == 0 {
+			_, apLo, apHi = ChannelFreqRange("5GHz", ap.Channel, maxInt(ap.ChannelWidth, 20))
+		}
+		overlapMHz := intervalOverlap(lo, hi, apLo, apHi)
+		if overlapMHz <= 0 {
+			continue
+		}
+		frac := float64(overlapMHz) / float64(maxInt(hi-lo, 20))
+		w := rssiWeight(ap.RSSI) * math.Max(frac, 0.25)
+		interference += w
+		if ap.Channel == ch {
+			coCount++
+		} else {
+			overlapCount++
+		}
+		if ap.RSSI > maxRSSI {
+			maxRSSI = ap.RSSI
+		}
+	}
+
+	score = interferenceToScore(interference, 24.0)
+	return cFreq, lo, hi, score, coCount, overlapCount, meshCount, maxRSSI, interference
+}
+
 func analyze5GHz(iface InterfaceInfo, networks []NetworkAP, opts AnalyzeOptions) BandAnalysis {
 	width := opts.TargetWidth5G
 	if width != 20 && width != 40 && width != 80 && width != 160 {
@@ -518,43 +554,9 @@ func analyze5GHz(iface InterfaceInfo, networks []NetworkAP, opts AnalyzeOptions)
 		isDFS := is5GHzDFS(ch)
 		// Check whether requested bonding width is valid for this channel (e.g. ch 165 only supports 20MHz)
 		effWidth := effective5GWidth(ch, width)
-		cFreq, lo, hi := ChannelFreqRange("5GHz", ch, effWidth)
+		cFreq, lo, hi, pureScore, coCount, overlapCount, meshCount, maxRSSI, interference := eval5GHzChannel(ch, effWidth, aps5)
 
-		interference := 0.0
-		coCount := 0
-		overlapCount := 0
-		meshCount := 0
-		maxRSSI := -100
-
-		for _, ap := range aps5 {
-			if ap.IsSelf || ap.IsMeshSibling {
-				if ap.IsMeshSibling && ap.Channel == ch {
-					meshCount++
-				}
-				continue
-			}
-			apLo, apHi := ap.LowFreqMHz, ap.HighFreqMHz
-			if apLo == 0 || apHi == 0 {
-				_, apLo, apHi = ChannelFreqRange("5GHz", ap.Channel, maxInt(ap.ChannelWidth, 20))
-			}
-			overlapMHz := intervalOverlap(lo, hi, apLo, apHi)
-			if overlapMHz <= 0 {
-				continue
-			}
-			frac := float64(overlapMHz) / float64(maxInt(hi-lo, 20))
-			w := rssiWeight(ap.RSSI) * math.Max(frac, 0.25)
-			interference += w
-			if ap.Channel == ch {
-				coCount++
-			} else {
-				overlapCount++
-			}
-			if ap.RSSI > maxRSSI {
-				maxRSSI = ap.RSSI
-			}
-		}
-
-		score := interferenceToScore(interference, 24.0)
+		score := pureScore
 		// Apply graduated width-loss penalty when candidate cannot achieve the requested wide channel
 		if effWidth < width {
 			score = maxInt(0, score-widthLossPenalty5G(width, effWidth))
@@ -683,6 +685,141 @@ func analyze5GHz(iface InterfaceInfo, networks []NetworkAP, opts AnalyzeOptions)
 			summary = fmt.Sprintf("当前 5GHz 信道 %d（%dMHz，评分 %d）环境良好，已是推荐区间最优或接近最优", curCh, curWidth, curScore)
 		}
 	}
+
+	awdlRecommended := false
+	awdlRecWidth := 0
+	awdlNote := ""
+
+	if opts.PreferAWDLChannel > 0 && len(top) > 0 {
+		targetCh := opts.PreferAWDLChannel
+		idxTarget := -1
+		for i := range candidates {
+			if candidates[i].Channel == targetCh {
+				idxTarget = i
+				break
+			}
+		}
+		if idxTarget >= 0 {
+			effW := candidates[idxTarget].Width
+			_, _, _, pureEff, coEff, ovEff, _, _, _ := eval5GHzChannel(targetCh, effW, aps5)
+			recWidth := effW
+			recPureScore := pureEff
+
+			if effW == 80 && pureEff < 60 {
+				_, _, _, pure40, _, _, _, _, _ := eval5GHzChannel(targetCh, 40, aps5)
+				_, _, _, pure20, _, _, _, _, _ := eval5GHzChannel(targetCh, 20, aps5)
+				if pure40 >= pureEff+15 && pure40 >= 60 {
+					recWidth = 40
+					recPureScore = pure40
+				} else if pure20 >= pureEff+18 && pure20 >= 65 {
+					recWidth = 20
+					recPureScore = pure20
+				}
+			} else if effW == 40 && pureEff < 55 {
+				_, _, _, pure20, _, _, _, _, _ := eval5GHzChannel(targetCh, 20, aps5)
+				if pure20 >= pureEff+18 && pure20 >= 65 {
+					recWidth = 20
+					recPureScore = pure20
+				}
+			}
+
+			bestRF := top[0]
+			candidates[idxTarget].AWDLPreferred = true
+			awdlRecWidth = recWidth
+
+			if pureEff >= 45 || recPureScore >= 55 || (bestRF.Score-pureEff <= 25) {
+				candidates[idxTarget].Note += " · 隔空投送 (AWDL) 同频推荐"
+				if recWidth < effW {
+					candidates[idxTarget].Note += fmt.Sprintf(" · 当前 %dMHz 较挤，建议配 %dMHz", effW, recWidth)
+				} else if width == 160 && effW < 160 {
+					candidates[idxTarget].Note += fmt.Sprintf(" · 信道 %d 最高支持 %dMHz", targetCh, effW)
+				}
+
+				rebuilt := make([]ChannelScore, 0, 3)
+				rebuilt = append(rebuilt, candidates[idxTarget])
+				for _, c := range pool {
+					if c.Channel == targetCh {
+						continue
+					}
+					overlapsExisting := false
+					for _, prev := range rebuilt {
+						if intervalOverlap(c.LowFreqMHz, c.HighFreqMHz, prev.LowFreqMHz, prev.HighFreqMHz) > 0 {
+							overlapsExisting = true
+							break
+						}
+					}
+					if !overlapsExisting {
+						rebuilt = append(rebuilt, c)
+						if len(rebuilt) >= 3 {
+							break
+						}
+					}
+				}
+				if len(rebuilt) < 3 {
+					for _, c := range pool {
+						if c.Channel == targetCh {
+							continue
+						}
+						already := false
+						for _, prev := range rebuilt {
+							if prev.Channel == c.Channel {
+								already = true
+								break
+							}
+						}
+						if !already {
+							rebuilt = append(rebuilt, c)
+							if len(rebuilt) >= 3 {
+								break
+							}
+						}
+					}
+				}
+				top = rebuilt
+				markRecommended(candidates, top)
+
+				awdlRecommended = true
+				best = top[0]
+				if curCh > 0 {
+					shouldSwitch = curCh != targetCh
+					if curInterf > 0 && best.Interference < curInterf {
+						reduction = clampInt(int(math.Round((curInterf-best.Interference)/curInterf*100)), 0, 100)
+					} else {
+						reduction = 0
+					}
+				}
+
+				widthDesc := fmt.Sprintf("%dMHz", recWidth)
+				if recWidth < effW {
+					widthDesc = fmt.Sprintf("%dMHz（收窄频宽以避开 %d-%d 邻频拥挤）", recWidth, targetCh+4, targetCh+12)
+				}
+				awdlNote = fmt.Sprintf("检测到隔空投送 (AWDL) 切频干扰当前 Wi-Fi；结合 5GHz 信道分布（信道 %d 评分 %d/100，同频 %d / 重叠 %d），建议将路由器 5GHz 切换至信道 %d（%s），使 Wi-Fi 与隔空投送同频运行。",
+					targetCh, recPureScore, coEff, ovEff, targetCh, widthDesc)
+				if bestRF.Channel != targetCh && bestRF.Score-recPureScore >= 12 {
+					awdlNote += fmt.Sprintf(" 若几乎不使用隔空投送，纯频谱最干净信道为 %d（%d/100）。", bestRF.Channel, bestRF.Score)
+				}
+				summary = awdlNote
+			} else {
+				candidates[idxTarget].Note += " · 隔空投送同频信道，但当前周边极为拥挤"
+				hasTarget := false
+				for _, t := range top {
+					if t.Channel == targetCh {
+						hasTarget = true
+						break
+					}
+				}
+				if !hasTarget && len(top) > 0 {
+					top[len(top)-1] = candidates[idxTarget]
+					markRecommended(candidates, top)
+				}
+				awdlRecommended = false
+				awdlNote = fmt.Sprintf("检测到隔空投送 (AWDL) 切频干扰，但周边信道 %d 当前极为拥挤（评分仅 %d/100，同频 %d / 重叠 %d），而信道 %d 洁净度达 %d/100。建议优先保持信道 %d（或关闭「隔空投送」接收）；若必须高频使用隔空投送，可权衡改用信道 %d（%dMHz）。",
+					targetCh, recPureScore, coEff, ovEff, bestRF.Channel, bestRF.Score, bestRF.Channel, targetCh, recWidth)
+				summary = awdlNote
+			}
+		}
+	}
+
 	if meshTotal5 > 0 {
 		summary += fmt.Sprintf("（已自动排除 %d 个同信道自家中继/Mesh 节点）", meshTotal5)
 	}
@@ -699,6 +836,9 @@ func analyze5GHz(iface InterfaceInfo, networks []NetworkAP, opts AnalyzeOptions)
 		BestScore:             best.Score,
 		InterferenceReduction: reduction,
 		ShouldSwitch:          shouldSwitch,
+		AWDLRecommended:       awdlRecommended,
+		AWDLRecommendedWidth:  awdlRecWidth,
+		AWDLCoChannelNote:     awdlNote,
 		Summary:               summary,
 		Candidates:            candidates,
 		TopRecommendations:    top,
@@ -866,9 +1006,7 @@ func markRecommended(candidates []ChannelScore, top []ChannelScore) {
 		topMap[t.Channel] = true
 	}
 	for i := range candidates {
-		if topMap[candidates[i].Channel] {
-			candidates[i].Recommended = true
-		}
+		candidates[i].Recommended = topMap[candidates[i].Channel]
 	}
 }
 
@@ -1089,6 +1227,9 @@ func buildOverallAdvice(iface InterfaceInfo, b24, b5 BandAnalysis, b6 *BandAnaly
 			iface.Channel, iface.RSSI, b5.BestChannel, b5.BestScore)
 	}
 	if iface.Band == "5GHz" {
+		if b5.AWDLCoChannelNote != "" {
+			return b5.AWDLCoChannelNote
+		}
 		if b5.ShouldSwitch {
 			return b5.Summary + "；可在路由器后台将 5GHz 固定到推荐信道与频宽。"
 		}

@@ -2,6 +2,7 @@ import type {
   CameraGuardProgress,
   CameraGuardReport,
   CameraSuspectDevice,
+  PublicWiFiReport,
   SignalSample,
   SuspiciousAP,
   SuspiciousBLE,
@@ -9,7 +10,7 @@ import type {
 import { esc, fmtTime } from "./helpers";
 import { UI_ICONS } from "./icons";
 
-export type CameraGuardSubTab = "lan" | "wireless" | "tracker" | "checklist";
+export type CameraGuardSubTab = "lan" | "wireless" | "publicwifi" | "tracker" | "checklist";
 
 export interface DeviceOrigRisk {
   riskLevel: string;
@@ -35,6 +36,8 @@ export interface CameraGuardViewState {
   trackTargetId: string;
   trackTargetName: string;
   trackSamples: SignalSample[];
+  publicWifiRunning: boolean;
+  publicWifiReport: PublicWiFiReport | null;
 }
 
 export interface CameraGuardHandlers {
@@ -57,6 +60,7 @@ export interface CameraGuardHandlers {
   onOpenLocationSettings: () => void;
   onOpenBluetoothSettings: () => void;
   onOpenLocalNetworkSettings: () => void;
+  onRunPublicWiFi: () => void;
 }
 
 export interface ChecklistItemDef {
@@ -723,6 +727,102 @@ function renderChecklistSubView(container: HTMLElement, state: CameraGuardViewSt
   container.querySelector("#btn-reset-checklist")?.addEventListener("click", h.onResetChecklist);
 }
 
+function renderPublicWiFiSubView(container: HTMLElement, state: CameraGuardViewState, h: CameraGuardHandlers): void {
+  const rep = state.publicWifiReport;
+  const gradeBadge = (g: string) => (g === "safe" ? "ok" : g === "caution" || g === "warn" ? "warn" : "danger");
+
+  container.innerHTML = `
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h3 class="card-title">公共 Wi-Fi 安全与防火墙端口矩阵（物理直连探测）</h3>
+          <p class="card-desc">在酒店、机场或咖啡馆连接陌生 Wi-Fi 时，检测无线加密强度、Captive Portal 门户劫持、TLS 中间人风险与常用端口出向放行情况。</p>
+        </div>
+        <button class="btn btn-primary btn-sm" id="btn-run-public-wifi" ${state.publicWifiRunning ? "disabled" : ""}>
+          ${state.publicWifiRunning ? "检测中…" : rep ? "重新检测公共 Wi-Fi" : "检测当前公共 Wi-Fi"}
+        </button>
+      </div>
+
+      ${
+        !rep
+          ? `<div class="empty-state" style="padding:26px 12px;">${state.publicWifiRunning ? "正在通过物理网卡直测门户认证、TLS 证书与 6 个常见出向端口…" : "点击右上角按钮评估当前 Wi-Fi 环境的安全性与端口放行策略"}</div>`
+          : `
+        <div class="notice-banner ${rep.overallGrade === "risk" ? "danger" : rep.overallGrade === "caution" ? "warn" : ""}" style="margin-bottom:14px;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="badge ${gradeBadge(rep.overallGrade)}">${rep.overallGrade === "safe" ? "环境安全" : rep.overallGrade === "caution" ? "需注意" : "存在风险"}</span>
+            <strong>${esc(rep.summary)}</strong>
+          </div>
+          <span class="mono" style="font-size:11.5px;color:var(--text-muted);">${esc(fmtTime(rep.timestamp))}</span>
+        </div>
+
+        <div class="grid-3" style="margin-bottom:14px;">
+          <div class="kpi-card-nested">
+            <div class="kpi-head"><span>无线空口加密</span><span class="badge ${gradeBadge(rep.securityGrade)}">${rep.securityGrade === "safe" ? "安全" : rep.securityGrade === "warn" ? "提示" : "高风险"}</span></div>
+            <div class="kpi-main"><span class="kpi-value" style="font-size:16px;">${esc(rep.security)}</span></div>
+            <div class="subscore-meta">${esc(rep.ssid || "<受定位隐私隐藏>")} · ${esc(rep.interface)}</div>
+          </div>
+          <div class="kpi-card-nested">
+            <div class="kpi-head"><span>门户认证 (Captive Portal)</span><span class="badge ${rep.captivePortal ? "warn" : "ok"}">${rep.captivePortal ? "需登录" : "已放行"}</span></div>
+            <div class="kpi-main"><span class="kpi-value" style="font-size:16px;">${rep.captivePortal ? "检测到认证页" : "无门户拦截"}</span></div>
+            <div class="subscore-meta">${esc(rep.portalDetail)}</div>
+          </div>
+          <div class="kpi-card-nested">
+            <div class="kpi-head"><span>物理直连 TLS 校验</span><span class="badge ${rep.tlsIntercepted ? "danger" : "ok"}">${rep.tlsIntercepted ? "疑似拦截" : "证书可信"}</span></div>
+            <div class="kpi-main"><span class="kpi-value" style="font-size:16px;">${rep.tlsIntercepted ? "存在中间人风险" : "TLS 完整"}</span></div>
+            <div class="subscore-meta">${esc(rep.tlsDetail)}</div>
+          </div>
+        </div>
+
+        <div class="table-wrap" style="margin-bottom:14px;">
+          <table>
+            <thead>
+              <tr>
+                <th>服务 / 协议</th>
+                <th>端口</th>
+                <th>探测目标</th>
+                <th>放行状态</th>
+                <th class="num-col">延迟</th>
+                <th>说明</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rep.portMatrix
+                .map(
+                  (m) => `
+                <tr>
+                  <td><strong>${esc(m.name)}</strong></td>
+                  <td class="mono">${esc(m.proto)}/${m.port}</td>
+                  <td class="mono" style="color:var(--text-secondary);">${esc(m.target)}</td>
+                  <td><span class="badge ${m.reachable ? "ok" : "warn"}">${m.reachable ? "放行" : "受限"}</span></td>
+                  <td class="num-col">${m.latencyMs > 0 ? `${m.latencyMs.toFixed(1)} ms` : "-"}</td>
+                  <td style="color:var(--text-secondary);">${esc(m.note)}</td>
+                </tr>
+              `,
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="advice-list">
+          ${rep.recommendations
+            .map(
+              (r) => `
+            <div class="advice-item">
+              <div class="advice-desc" style="color:var(--text);">${esc(r)}</div>
+            </div>
+          `,
+            )
+            .join("")}
+        </div>
+      `
+      }
+    </div>
+  `;
+
+  container.querySelector("#btn-run-public-wifi")?.addEventListener("click", h.onRunPublicWiFi);
+}
+
 export function renderCameraGuardView(
   container: HTMLElement,
   state: CameraGuardViewState,
@@ -827,6 +927,7 @@ export function renderCameraGuardView(
       <div class="segmented" id="guard-subtabs">
         <button class="seg-btn ${state.subTab === "lan" ? "active" : ""}" data-sub="lan">局域网与端口</button>
         <button class="seg-btn ${state.subTab === "wireless" ? "active" : ""}" data-sub="wireless">热点与蓝牙</button>
+        <button class="seg-btn ${state.subTab === "publicwifi" ? "active" : ""}" data-sub="publicwifi">公共 Wi-Fi 安全</button>
         <button class="seg-btn ${state.subTab === "tracker" ? "active" : ""}" data-sub="tracker">信号强度追踪</button>
         <button class="seg-btn ${state.subTab === "checklist" ? "active" : ""}" data-sub="checklist">物理排查清单</button>
       </div>
@@ -860,6 +961,9 @@ export function renderCameraGuardView(
       break;
     case "wireless":
       renderWirelessSubView(mount, state, h);
+      break;
+    case "publicwifi":
+      renderPublicWiFiSubView(mount, state, h);
       break;
     case "tracker":
       renderTrackerSubView(mount, state, h);

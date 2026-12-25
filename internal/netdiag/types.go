@@ -189,9 +189,11 @@ type DiagReport struct {
 	HTTPProbes    []HTTPProbeResult `json:"httpProbes"`
 	DNSBenchmarks []DNSResult       `json:"dnsBenchmarks"`
 	SystemDNSCheck DNSResult        `json:"systemDnsCheck"`
-	Scores        HealthScores      `json:"scores"`
-	RootCause     RootCause         `json:"rootCause"`
-	Advice        []AdviceItem      `json:"advice"`
+	Scores         HealthScores      `json:"scores"`
+	RootCause      RootCause         `json:"rootCause"`
+	Advice         []AdviceItem      `json:"advice"`
+	AWDL           *AWDLReport       `json:"awdl,omitempty"`
+	RFCoex         *RFCoexReport     `json:"rfCoex,omitempty"`
 }
 
 // FullReport combines Wi-Fi optimization analysis and network diagnostics into one snapshot.

@@ -29,6 +29,43 @@ type DiagProgress struct {
 	Detail  string `json:"detail"`
 }
 
+type streamGuard struct {
+	mu     sync.Mutex
+	cancel context.CancelFunc
+	seq    uint64
+}
+
+func (g *streamGuard) start(opCtx context.Context) (context.Context, func()) {
+	streamCtx, cancel := context.WithCancel(opCtx)
+	g.mu.Lock()
+	if g.cancel != nil {
+		g.cancel()
+	}
+	g.seq++
+	mySeq := g.seq
+	g.cancel = cancel
+	g.mu.Unlock()
+
+	return streamCtx, func() {
+		cancel()
+		g.mu.Lock()
+		if g.seq == mySeq {
+			g.cancel = nil
+		}
+		g.mu.Unlock()
+	}
+}
+
+func (g *streamGuard) stop() {
+	g.mu.Lock()
+	cancel := g.cancel
+	g.cancel = nil
+	g.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
 // NetLensService exposes macOS network diagnostics and Wi-Fi optimization RPCs to the frontend.
 type NetLensService struct {
 	mu             sync.Mutex
@@ -37,10 +74,67 @@ type NetLensService struct {
 	trackMu        sync.Mutex
 	trackCancel    context.CancelFunc
 	trackSeq       uint64
+	trafficGuard   streamGuard
+	roamGuard      streamGuard
+	lanSpeedServer *netdiag.LANSpeedServer
+	historyStore   *netdiag.HistoryStore
+	watchdog       *netdiag.Watchdog
+	onWDStatus     func(netdiag.WatchdogStatus)
+	onWDNotify     func(netdiag.WatchdogEvent)
 	lastRawScan    *wifi.RawScan
 	lastPhysIf     string
 	lastGatewayMAC string
 	lastFullReport *netdiag.FullReport
+	lastAWDLReport *netdiag.AWDLReport
+}
+
+func resolveUserDataDir() string {
+	if dir, err := mygo.App.Path(mygo.PathUserData); err == nil && dir != "" {
+		return dir
+	}
+	if cfg, err := os.UserConfigDir(); err == nil && cfg != "" {
+		return filepath.Join(cfg, "NetLens")
+	}
+	return filepath.Join(os.TempDir(), "NetLens")
+}
+
+func (s *NetLensService) setWatchdogCallbacks(onStatus func(netdiag.WatchdogStatus), onNotify func(netdiag.WatchdogEvent)) {
+	s.mu.Lock()
+	s.onWDStatus = onStatus
+	s.onWDNotify = onNotify
+	wd := s.watchdog
+	s.mu.Unlock()
+	if wd != nil {
+		wd.SetCallbacks(onStatus, onNotify)
+	}
+}
+
+func (s *NetLensService) getHistoryStore() *netdiag.HistoryStore {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.historyStore == nil {
+		s.historyStore = netdiag.NewHistoryStore(filepath.Join(resolveUserDataDir(), "history.json"))
+	}
+	return s.historyStore
+}
+
+func (s *NetLensService) getWatchdog() *netdiag.Watchdog {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.watchdog == nil {
+		store := netdiag.NewWatchdogEventStore(filepath.Join(resolveUserDataDir(), "watchdog_events.json"))
+		s.watchdog = netdiag.NewWatchdog(store, s.onWDStatus, s.onWDNotify)
+	}
+	return s.watchdog
+}
+
+func (s *NetLensService) getLANSpeedServer() *netdiag.LANSpeedServer {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lanSpeedServer == nil {
+		s.lanSpeedServer = &netdiag.LANSpeedServer{}
+	}
+	return s.lanSpeedServer
 }
 
 func newNetLensService() *NetLensService {
@@ -54,6 +148,8 @@ func newNetLensService() *NetLensService {
 func (s *NetLensService) cancelAllOps() {
 	s.mu.Lock()
 	cancel := s.cancelAll
+	lanSrv := s.lanSpeedServer
+	wd := s.watchdog
 	if cancel != nil {
 		baseCtx, nextCancel := context.WithCancel(context.Background())
 		s.baseCtx = baseCtx
@@ -62,6 +158,12 @@ func (s *NetLensService) cancelAllOps() {
 	s.mu.Unlock()
 	if cancel != nil {
 		cancel()
+	}
+	if lanSrv != nil {
+		lanSrv.Stop()
+	}
+	if wd != nil {
+		wd.Stop()
 	}
 }
 
@@ -131,18 +233,45 @@ func (s *NetLensService) RunFullDiagnosis(ctx context.Context, opts DiagOptions,
 		emit(step, pct, detail)
 	})
 
-	emit("wifi_wait", 88, "正在合并 Wi-Fi 信道分析与链路诊断结果…")
+	emit("wifi_wait", 84, "正在合并 Wi-Fi 信道分析与链路诊断结果…")
 	wifiOut := <-wifiCh
 	rawScan := wifiOut.raw
 
+	emit("awdl", 87, "正在检测隔空投送 (AWDL) 与 USB 3.0/蓝牙射频共存…")
+	var (
+		awdlRep netdiag.AWDLReport
+		rfRep   netdiag.RFCoexReport
+		rfWG    sync.WaitGroup
+	)
+	rfWG.Add(2)
+	go func() {
+		defer rfWG.Done()
+		awdlRep = netdiag.DetectAWDLInterference(opCtx, proxyState, rawScan.Interface)
+	}()
+	go func() {
+		defer rfWG.Done()
+		rfRep = netdiag.DetectRFCoexistence(opCtx, rawScan.Interface)
+	}()
+	rfWG.Wait()
+
+	diagRep.AWDL = &awdlRep
+	diagRep.RFCoex = &rfRep
+
 	s.mu.Lock()
 	s.lastRawScan = &rawScan
+	s.lastAWDLReport = &awdlRep
 	s.mu.Unlock()
 
+	preferAWDL := 0
+	if awdlRep.Affected && awdlRep.RecommendedChannel > 0 {
+		preferAWDL = awdlRep.RecommendedChannel
+	}
+
 	wifiRep := wifi.Analyze(rawScan, wifi.AnalyzeOptions{
-		TargetWidth5G:    opts.TargetWidth5G,
-		IncludeDFS:       opts.IncludeDFS,
-		MeshRepeaterMode: opts.MeshRepeaterMode,
+		TargetWidth5G:     opts.TargetWidth5G,
+		IncludeDFS:        opts.IncludeDFS,
+		MeshRepeaterMode:  opts.MeshRepeaterMode,
+		PreferAWDLChannel: preferAWDL,
 	})
 
 	emit("scoring", 94, "正在综合评估链路瓶颈并生成优化方案…")
@@ -161,6 +290,8 @@ func (s *NetLensService) RunFullDiagnosis(ctx context.Context, opts DiagOptions,
 	s.mu.Lock()
 	s.lastFullReport = &full
 	s.mu.Unlock()
+
+	_, _ = s.getHistoryStore().Append(netdiag.NewHistoryEntry(full))
 
 	emit("done", 100, "全面诊断完成")
 	return full, nil
@@ -191,6 +322,100 @@ func (s *NetLensService) ReanalyzeWiFi(opts wifi.AnalyzeOptions) (wifi.WiFiRepor
 		return wifi.WiFiReport{}, fmt.Errorf("暂无缓存的 Wi-Fi 扫描数据，请先执行一次扫描")
 	}
 	return wifi.Analyze(*raw, opts), nil
+}
+
+// RunAWDLCheck runs an A/B latency probe to check whether macOS AirDrop/AWDL off-channel switching
+// degrades Wi-Fi stability and updates Wi-Fi channel recommendations when interference is confirmed.
+func (s *NetLensService) RunAWDLCheck(ctx context.Context, opts wifi.AnalyzeOptions) (netdiag.AWDLCheckResult, error) {
+	defer debug.FreeOSMemory()
+	opCtx, cancel := s.opContext(ctx)
+	defer cancel()
+
+	proxyState := netdiag.InspectProxy(opCtx)
+
+	s.mu.Lock()
+	cachedScan := s.lastRawScan
+	s.lastPhysIf = proxyState.Routing.PhysicalInterface
+	s.mu.Unlock()
+
+	var raw wifi.RawScan
+	if cachedScan != nil {
+		raw = *cachedScan
+	} else {
+		scanned, err := wifi.Scan(opCtx)
+		if err != nil && len(scanned.Networks) == 0 && !scanned.Interface.Connected {
+			return netdiag.AWDLCheckResult{}, err
+		}
+		raw = scanned
+		s.mu.Lock()
+		s.lastRawScan = &raw
+		s.mu.Unlock()
+	}
+
+	awdlRep := netdiag.DetectAWDLInterference(opCtx, proxyState, raw.Interface)
+	s.mu.Lock()
+	s.lastAWDLReport = &awdlRep
+	s.mu.Unlock()
+
+	opts.PreferAWDLChannel = 0
+	if awdlRep.Affected && awdlRep.RecommendedChannel > 0 {
+		opts.PreferAWDLChannel = awdlRep.RecommendedChannel
+	}
+	wifiRep := wifi.Analyze(raw, opts)
+
+	return netdiag.AWDLCheckResult{
+		AWDL: awdlRep,
+		WiFi: &wifiRep,
+	}, nil
+}
+
+// StartTrafficMonitor streams 2-second per-process external traffic rates and active connection counts.
+func (s *NetLensService) StartTrafficMonitor(ctx context.Context, durationSec int, ch *mygo.Channel[netdiag.ProcessTrafficSnapshot]) error {
+	opCtx, opCancel := s.opContext(ctx)
+	defer opCancel()
+	streamCtx, release := s.trafficGuard.start(opCtx)
+	defer release()
+
+	return netdiag.StreamProcessTraffic(streamCtx, durationSec, func(snap netdiag.ProcessTrafficSnapshot) bool {
+		if ch == nil {
+			return false
+		}
+		return ch.Send(snap) == nil
+	})
+}
+
+// StopTrafficMonitor stops any active per-process traffic monitor session.
+func (s *NetLensService) StopTrafficMonitor() {
+	s.trafficGuard.stop()
+}
+
+// RunNATTest probes physical STUN mapping behavior, Double NAT, and CGNAT detection.
+func (s *NetLensService) RunNATTest(ctx context.Context) (netdiag.NATReport, error) {
+	opCtx, cancel := s.opContext(ctx)
+	defer cancel()
+
+	state := netdiag.InspectProxy(opCtx)
+	return netdiag.RunNATTest(opCtx, state), nil
+}
+
+// StartWiFiRoamMonitor streams 1.5s live current-interface Wi-Fi telemetry for roaming and room walk tests.
+func (s *NetLensService) StartWiFiRoamMonitor(ctx context.Context, durationSec int, ch *mygo.Channel[netdiag.WiFiRoamSample]) error {
+	opCtx, opCancel := s.opContext(ctx)
+	defer opCancel()
+	streamCtx, release := s.roamGuard.start(opCtx)
+	defer release()
+
+	return netdiag.StreamWiFiRoamMonitor(streamCtx, durationSec, func(sample netdiag.WiFiRoamSample) bool {
+		if ch == nil {
+			return false
+		}
+		return ch.Send(sample) == nil
+	})
+}
+
+// StopWiFiRoamMonitor stops any active Wi-Fi roaming monitor session.
+func (s *NetLensService) StopWiFiRoamMonitor() {
+	s.roamGuard.stop()
 }
 
 // InspectProxy inspects current macOS proxy, TUN, VPN, and routing configuration.
@@ -433,6 +658,110 @@ func (s *NetLensService) RunVPSBenchmark(ctx context.Context, opts netdiag.VPSBe
 
 	state := netdiag.InspectProxy(opCtx)
 	return netdiag.RunVPSBenchmark(opCtx, state, opts, emit)
+}
+
+// RunDNSSecurityCheck tests local DNS hijacking/poisoning and benchmarks DoH/DoT resolvers.
+func (s *NetLensService) RunDNSSecurityCheck(ctx context.Context) (netdiag.DNSSecurityReport, error) {
+	opCtx, cancel := s.opContext(ctx)
+	defer cancel()
+
+	state := netdiag.InspectProxy(opCtx)
+	return netdiag.RunDNSSecurityCheck(opCtx, state), nil
+}
+
+// InspectDomain inspects DNS records, TLS certificate chain, HTTP/3 support, and dual-path timings for a domain or URL.
+func (s *NetLensService) InspectDomain(ctx context.Context, target string) (netdiag.DomainInspectReport, error) {
+	opCtx, cancel := s.opContext(ctx)
+	defer cancel()
+
+	state := netdiag.InspectProxy(opCtx)
+	return netdiag.InspectDomain(opCtx, state, target), nil
+}
+
+// RunPublicWiFiCheck checks Captive Portal, Wi-Fi encryption, TLS MITM, and outbound firewall ports over the physical interface.
+func (s *NetLensService) RunPublicWiFiCheck(ctx context.Context) (netdiag.PublicWiFiReport, error) {
+	opCtx, cancel := s.opContext(ctx)
+	defer cancel()
+
+	state := netdiag.InspectProxy(opCtx)
+	iface, _ := wifi.ReadCurrentInterface(opCtx)
+	return netdiag.RunPublicWiFiCheck(opCtx, state, iface), nil
+}
+
+// RunEgressQualityCheck inspects proxy exit IP classification (residential vs datacenter) and key service reachability.
+func (s *NetLensService) RunEgressQualityCheck(ctx context.Context) (netdiag.EgressQualityReport, error) {
+	opCtx, cancel := s.opContext(ctx)
+	defer cancel()
+
+	state := netdiag.InspectProxy(opCtx)
+	return netdiag.RunEgressQualityCheck(opCtx, state), nil
+}
+
+// StartLANSpeedServer starts the built-in lightweight HTTP LAN speed test server on the given port.
+func (s *NetLensService) StartLANSpeedServer(ctx context.Context, port int) (netdiag.LANSpeedServerInfo, error) {
+	return s.getLANSpeedServer().Start(port), nil
+}
+
+// StopLANSpeedServer stops the built-in HTTP LAN speed test server.
+func (s *NetLensService) StopLANSpeedServer() netdiag.LANSpeedServerInfo {
+	return s.getLANSpeedServer().Stop()
+}
+
+// RunLANSpeedTest measures local LAN throughput via NetLens server, HTTP URL, or iPerf3.
+func (s *NetLensService) RunLANSpeedTest(ctx context.Context, opts netdiag.LANSpeedOptions) (netdiag.LANSpeedReport, error) {
+	defer debug.FreeOSMemory()
+	opCtx, cancel := s.opContext(ctx)
+	defer cancel()
+
+	state := netdiag.InspectProxy(opCtx)
+	iface, _ := wifi.ReadCurrentInterface(opCtx)
+	return netdiag.RunLANSpeedTest(opCtx, state, iface, opts), nil
+}
+
+// GetHistory loads persisted diagnosis history entries (newest first).
+func (s *NetLensService) GetHistory() ([]netdiag.HistoryEntry, error) {
+	return s.getHistoryStore().Load()
+}
+
+// LabelHistoryEntry sets a custom tag/label on a persisted diagnosis history entry.
+func (s *NetLensService) LabelHistoryEntry(id string, label string) ([]netdiag.HistoryEntry, error) {
+	return s.getHistoryStore().SetLabel(id, label)
+}
+
+// DeleteHistoryEntry deletes one persisted diagnosis history entry by ID.
+func (s *NetLensService) DeleteHistoryEntry(id string) ([]netdiag.HistoryEntry, error) {
+	return s.getHistoryStore().Delete(id)
+}
+
+// ClearHistory removes all persisted diagnosis history entries.
+func (s *NetLensService) ClearHistory() error {
+	return s.getHistoryStore().Clear()
+}
+
+// StartWatchdog starts the lightweight background anomaly watchdog loop.
+func (s *NetLensService) StartWatchdog(ctx context.Context, opts netdiag.WatchdogOptions) (netdiag.WatchdogStatus, error) {
+	s.mu.Lock()
+	base := s.baseCtx
+	s.mu.Unlock()
+	if base == nil {
+		base = context.Background()
+	}
+	return s.getWatchdog().Start(base, opts), nil
+}
+
+// StopWatchdog stops the active background anomaly watchdog loop.
+func (s *NetLensService) StopWatchdog() netdiag.WatchdogStatus {
+	return s.getWatchdog().Stop()
+}
+
+// GetWatchdogStatus returns current watchdog state and persisted anomaly events.
+func (s *NetLensService) GetWatchdogStatus() netdiag.WatchdogStatus {
+	return s.getWatchdog().Status()
+}
+
+// ClearWatchdogEvents clears all persisted watchdog anomaly events.
+func (s *NetLensService) ClearWatchdogEvents() netdiag.WatchdogStatus {
+	return s.getWatchdog().ClearEvents()
 }
 
 // ExecuteAction performs a safe macOS helper action requested by the user.

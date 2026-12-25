@@ -497,6 +497,7 @@ var targetIfaceName: String? = nil
 var bleMode = false
 var bleDuration: Double = 2.5
 var bleTarget: String? = nil
+var currentOnly = false
 
 let args = CommandLine.arguments
 var idx = 1
@@ -506,6 +507,9 @@ while idx < args.count {
         idx += 2
     } else if args[idx] == "--ble" {
         bleMode = true
+        idx += 1
+    } else if args[idx] == "--current-only" {
+        currentOnly = true
         idx += 1
     } else if args[idx] == "--duration", idx + 1 < args.count {
         if let val = Double(args[idx + 1]) {
@@ -580,6 +584,21 @@ let currentPayload = CurrentInterfacePayload(
 
 var scannedNetworks: [NetworkPayload] = []
 var scanErrMsg: String? = nil
+
+if currentOnly {
+    if !wifiIface.powerOn() {
+        scanErrMsg = "Wi-Fi 开关当前已关闭"
+    }
+    writeJSONAndExit(
+        ScanOutputPayload(
+            locationStatus: locStatus,
+            interface: currentPayload,
+            networks: [],
+            error: scanErrMsg
+        ),
+        exitCode: 0
+    )
+}
 
 if wifiIface.powerOn() {
     do {

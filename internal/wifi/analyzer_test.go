@@ -290,3 +290,98 @@ func TestChannel165WidthPenaltyAt80MHz(t *testing.T) {
 		t.Fatalf("expected 80MHz block to beat 20MHz-only ch 165 when 36-48 is reasonably clean (scores: ch36=%d, best=%d)", rep.Band5.CurrentScore, rep.Band5.BestScore)
 	}
 }
+
+func TestPreferAWDLChannel149Recommendations(t *testing.T) {
+	// 1. Ch 149 is clean/moderate while user is on Ch 36 -> Ch 149 promoted to #1 with AWDLRecommended=true
+	rawClean := RawScan{
+		Interface: InterfaceInfo{
+			Connected:    true,
+			PowerOn:      true,
+			Band:         "5GHz",
+			Channel:      36,
+			ChannelWidth: 80,
+			RSSI:         -52,
+			Noise:        -94,
+			CountryCode:  "CN",
+		},
+		Networks: []NetworkAP{
+			{SSID: "My5G", BSSID: "aa:bb:cc:dd:ee:01", Channel: 36, Band: "5GHz", ChannelWidth: 80, RSSI: -52},
+			{SSID: "MildNeighbor149", BSSID: "aa:bb:cc:dd:ee:02", Channel: 153, Band: "5GHz", ChannelWidth: 80, RSSI: -82},
+		},
+	}
+	rawClean.Interface.BSSID = "aa:bb:cc:dd:ee:01"
+
+	repNoAWDL := Analyze(rawClean, AnalyzeOptions{TargetWidth5G: 80, PreferAWDLChannel: 0})
+	if repNoAWDL.Band5.AWDLRecommended || repNoAWDL.Band5.BestChannel == 149 {
+		t.Fatalf("expected Ch 36 to remain best when PreferAWDLChannel=0, got %+v", repNoAWDL.Band5.TopRecommendations)
+	}
+
+	repAWDL := Analyze(rawClean, AnalyzeOptions{TargetWidth5G: 80, PreferAWDLChannel: 149})
+	if !repAWDL.Band5.AWDLRecommended || repAWDL.Band5.BestChannel != 149 || !repAWDL.Band5.ShouldSwitch {
+		t.Fatalf("expected Ch 149 to be recommended when PreferAWDLChannel=149, got best=%d awdlRec=%v switch=%v",
+			repAWDL.Band5.BestChannel, repAWDL.Band5.AWDLRecommended, repAWDL.Band5.ShouldSwitch)
+	}
+	if !repAWDL.Band5.TopRecommendations[0].AWDLPreferred {
+		t.Fatalf("expected top recommendation to have AWDLPreferred=true")
+	}
+
+	// 2. Ch 149 @ 80MHz overlaps strong neighbors on 157/161, while 40MHz (149-153) is clean -> recommends 40MHz
+	rawNarrow := RawScan{
+		Interface: InterfaceInfo{
+			Connected:    true,
+			PowerOn:      true,
+			Band:         "5GHz",
+			Channel:      36,
+			ChannelWidth: 80,
+			RSSI:         -52,
+			Noise:        -94,
+			CountryCode:  "CN",
+		},
+		Networks: []NetworkAP{
+			{SSID: "My5G", BSSID: "aa:bb:cc:dd:ee:01", Channel: 36, Band: "5GHz", ChannelWidth: 80, RSSI: -52},
+			{SSID: "Strong157", BSSID: "aa:bb:cc:dd:ee:03", Channel: 157, Band: "5GHz", ChannelWidth: 40, RSSI: -40},
+			{SSID: "Strong161", BSSID: "aa:bb:cc:dd:ee:04", Channel: 161, Band: "5GHz", ChannelWidth: 40, RSSI: -42},
+		},
+	}
+	rawNarrow.Interface.BSSID = "aa:bb:cc:dd:ee:01"
+
+	repNarrow := Analyze(rawNarrow, AnalyzeOptions{TargetWidth5G: 80, PreferAWDLChannel: 149})
+	if !repNarrow.Band5.AWDLRecommended || repNarrow.Band5.BestChannel != 149 {
+		t.Fatalf("expected Ch 149 to be viable at narrower width, got best=%d awdlRec=%v", repNarrow.Band5.BestChannel, repNarrow.Band5.AWDLRecommended)
+	}
+	if repNarrow.Band5.AWDLRecommendedWidth != 40 {
+		t.Fatalf("expected AWDLRecommendedWidth=40, got %d", repNarrow.Band5.AWDLRecommendedWidth)
+	}
+
+	// 3. Ch 149 is severely congested at all widths while Ch 36 is clean -> keep Ch 36 #1 with trade-off note
+	rawCrowded := RawScan{
+		Interface: InterfaceInfo{
+			Connected:    true,
+			PowerOn:      true,
+			Band:         "5GHz",
+			Channel:      165,
+			ChannelWidth: 20,
+			RSSI:         -52,
+			Noise:        -94,
+			CountryCode:  "CN",
+		},
+		Networks: []NetworkAP{
+			{SSID: "My5G", BSSID: "aa:bb:cc:dd:ee:01", Channel: 165, Band: "5GHz", ChannelWidth: 20, RSSI: -52},
+			{SSID: "WallAP1", BSSID: "aa:bb:cc:dd:ee:10", Channel: 149, Band: "5GHz", ChannelWidth: 80, RSSI: -35},
+			{SSID: "WallAP2", BSSID: "aa:bb:cc:dd:ee:11", Channel: 149, Band: "5GHz", ChannelWidth: 40, RSSI: -36},
+			{SSID: "WallAP3", BSSID: "aa:bb:cc:dd:ee:12", Channel: 149, Band: "5GHz", ChannelWidth: 20, RSSI: -38},
+		},
+	}
+	rawCrowded.Interface.BSSID = "aa:bb:cc:dd:ee:01"
+
+	repCrowded := Analyze(rawCrowded, AnalyzeOptions{TargetWidth5G: 80, PreferAWDLChannel: 149})
+	if repCrowded.Band5.AWDLRecommended {
+		t.Fatalf("expected AWDLRecommended=false when Ch 149 is severely congested at all widths")
+	}
+	if repCrowded.Band5.BestChannel < 36 || repCrowded.Band5.BestChannel > 48 {
+		t.Fatalf("expected clean 36-48 block as #1 when Ch 149 is severely congested, got %d", repCrowded.Band5.BestChannel)
+	}
+	if repCrowded.Band5.AWDLCoChannelNote == "" {
+		t.Fatalf("expected non-empty AWDLCoChannelNote trade-off message")
+	}
+}

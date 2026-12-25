@@ -10,6 +10,62 @@ export interface ARPConflict {
   detail: string;
 }
 
+export interface AWDLCheckResult {
+  awdl: AWDLReport;
+  wifi?: WiFiReport;
+}
+
+export interface AWDLInterfaceState {
+  exists: boolean;
+  up: boolean;
+  running: boolean;
+  active: boolean;
+  llwActive: boolean;
+  discoverableMode: string;
+  realTimeMode: boolean;
+  airPlayActive: boolean;
+  packetDelta: number;
+}
+
+export interface AWDLPhaseStats {
+  sent: number;
+  received: number;
+  lossPct: number;
+  minMs: number;
+  medianMs: number;
+  avgMs: number;
+  p95Ms: number;
+  maxMs: number;
+  jitterMs: number;
+  spikeCount: number;
+  spikeRatePct: number;
+  samplesMs: number[];
+}
+
+export interface AWDLReport {
+  timestamp: string;
+  status: string;
+  impactLevel: string;
+  affected: boolean;
+  wifiBand: string;
+  wifiChannel: number;
+  wifiWidth: number;
+  awdlSocialChannel: number;
+  recommendedChannel: number;
+  probeTarget: string;
+  probeMethod: string;
+  interface: AWDLInterfaceState;
+  baseline: AWDLPhaseStats;
+  active: AWDLPhaseStats;
+  deltaAvgMs: number;
+  deltaP95Ms: number;
+  deltaJitterMs: number;
+  deltaSpikeRatePct: number;
+  deltaLossPct: number;
+  title: string;
+  summary: string;
+}
+
 export interface ActionResult {
   ok: boolean;
   message: string;
@@ -30,6 +86,7 @@ export interface AnalyzeOptions {
   targetWidth5G: number;
   includeDFS: boolean;
   meshRepeaterMode: boolean;
+  preferAwdlChannel?: number;
 }
 
 export interface BandAnalysis {
@@ -44,6 +101,9 @@ export interface BandAnalysis {
   bestScore: number;
   interferenceReduction: number;
   shouldSwitch: boolean;
+  awdlRecommended?: boolean;
+  awdlRecommendedWidth?: number;
+  awdlCoChannelNote?: string;
   summary: string;
   candidates: ChannelScore[];
   topRecommendations: ChannelScore[];
@@ -126,7 +186,17 @@ export interface ChannelScore {
   isCanonical: boolean;
   isCurrent: boolean;
   recommended: boolean;
+  awdlPreferred?: boolean;
   note: string;
+}
+
+export interface DNSHijackProbe {
+  domain: string;
+  checkType: string;
+  localUdpResult: string;
+  trustedDohResult: string;
+  status: string;
+  detail: string;
 }
 
 export interface DNSLeakResult {
@@ -156,6 +226,19 @@ export interface DNSResult {
   error?: string;
 }
 
+export interface DNSSecurityReport {
+  timestamp: string;
+  interface: string;
+  dhcpDns: string[];
+  overallStatus: string;
+  summary: string;
+  encryptedResults: EncryptedDNSResult[];
+  hijackProbes: DNSHijackProbe[];
+  fastestDoh?: string;
+  fastestDot?: string;
+  recommendations: string[];
+}
+
 /** DiagOptions configures a full network & Wi-Fi diagnostic run. */
 export interface DiagOptions {
   targetWidth5G: number;
@@ -182,6 +265,8 @@ export interface DiagReport {
   scores: HealthScores;
   rootCause: RootCause;
   advice: AdviceItem[];
+  awdl?: AWDLReport;
+  rfCoex?: RFCoexReport;
 }
 
 export interface DiscoveredProxyPort {
@@ -190,6 +275,89 @@ export interface DiscoveredProxyPort {
   port: number;
   process: string;
   source: string;
+}
+
+export interface DomainDNSRecords {
+  a: string[];
+  aaaa: string[];
+  cname?: string;
+  mx?: string[];
+  ns?: string[];
+  txt?: string[];
+  lookupMs: number;
+  isFakeIp: boolean;
+  error?: string;
+}
+
+export interface DomainInspectReport {
+  timestamp: string;
+  input: string;
+  host: string;
+  port: number;
+  url: string;
+  dns: DomainDNSRecords;
+  tls: DomainTLSInfo;
+  probes: DomainPathProbe[];
+  summary: string;
+}
+
+export interface DomainPathProbe {
+  path: string;
+  label: string;
+  success: boolean;
+  statusCode: number;
+  protocol: string;
+  altSvc?: string;
+  supportsH3: boolean;
+  remoteIp?: string;
+  dnsMs: number;
+  tcpMs: number;
+  tlsMs: number;
+  ttfbMs: number;
+  totalMs: number;
+  error?: string;
+}
+
+export interface DomainTLSInfo {
+  enabled: boolean;
+  version: string;
+  cipherSuite: string;
+  alpn?: string;
+  subjectCn: string;
+  issuerOrg: string;
+  notBefore: string;
+  notAfter: string;
+  daysRemaining: number;
+  sanCount: number;
+  verified: boolean;
+  mitmHint?: string;
+  error?: string;
+}
+
+export interface EgressQualityReport {
+  timestamp: string;
+  proxyModeLabel: string;
+  exitIp: ExitIPInfo;
+  ipType: string;
+  ipTypeLabel: string;
+  cloudflareColo?: string;
+  cloudflareLoc?: string;
+  services: ServiceProbeItem[];
+  reachableCount: number;
+  restrictedCount: number;
+  summary: string;
+}
+
+export interface EncryptedDNSResult {
+  name: string;
+  protocol: string;
+  endpoint: string;
+  region: string;
+  success: boolean;
+  latencyMs: number;
+  resolvedIp?: string;
+  tlsVersion?: string;
+  error?: string;
 }
 
 export interface ExitIPInfo {
@@ -234,6 +402,29 @@ export interface HealthScores {
   proxy: number;
   dns: number;
   hasProxy: boolean;
+}
+
+export interface HistoryEntry {
+  id: string;
+  timestamp: string;
+  label?: string;
+  overallScore: number;
+  wifiScore: number;
+  lanAndIspScore: number;
+  proxyScore: number;
+  dnsScore: number;
+  hasProxy: boolean;
+  proxyModeLabel: string;
+  wifiBand: string;
+  wifiChannel: number;
+  wifiWidth: number;
+  wifiRssi: number;
+  gatewayAvgMs: number;
+  physIspAvgMs: number;
+  physIspLossPct: number;
+  awdlAffected: boolean;
+  rootSeverity: string;
+  rootCauseTitle: string;
 }
 
 export interface IPv6LeakResult {
@@ -300,6 +491,37 @@ export interface LANScanReport {
   summary: string;
 }
 
+export interface LANSpeedOptions {
+  mode: string;
+  target: string;
+  durationSec: number;
+  streams: number;
+}
+
+export interface LANSpeedReport {
+  timestamp: string;
+  mode: string;
+  target: string;
+  interface: string;
+  wifiTxRateMbps: number;
+  rttMs: number;
+  downloadMbps: number;
+  uploadMbps: number;
+  efficiencyPct: number;
+  downloadSeries: number[];
+  uploadSeries: number[];
+  summary: string;
+  error?: string;
+}
+
+export interface LANSpeedServerInfo {
+  running: boolean;
+  port: number;
+  listenAddr: string;
+  urls: string[];
+  error?: string;
+}
+
 export interface LeakReport {
   timestamp: string;
   proxyActive: boolean;
@@ -362,6 +584,34 @@ export interface MTUReport {
   steps: MTUProbeStep[];
 }
 
+export interface NATHopInfo {
+  hop: number;
+  ip: string;
+  rttMs: number;
+  scope: string;
+  note: string;
+}
+
+export interface NATReport {
+  timestamp: string;
+  interface: string;
+  localIp: string;
+  gatewayIp: string;
+  publicIp: string;
+  publicPort: number;
+  alternateIp: string;
+  alternatePort: number;
+  natType: string;
+  natTypeLabel: string;
+  natGrade: string;
+  doubleNat: boolean;
+  cgnatDetected: boolean;
+  mappingBehavior: string;
+  hops: NATHopInfo[];
+  summary: string;
+  recommendations: string[];
+}
+
 export interface NetworkAP {
   ssid: string;
   bssid: string;
@@ -404,6 +654,38 @@ export interface PingStats {
   ttl: number;
   success: boolean;
   note?: string;
+}
+
+export interface PortMatrixItem {
+  name: string;
+  proto: string;
+  port: number;
+  target: string;
+  reachable: boolean;
+  latencyMs: number;
+  note: string;
+}
+
+export interface ProcessTrafficItem {
+  pid: number;
+  name: string;
+  rxBytesPerSec: number;
+  txBytesPerSec: number;
+  totalRxBytes: number;
+  totalTxBytes: number;
+  connCount: number;
+  topRemotes: string[];
+  isProxyProcess: boolean;
+}
+
+export interface ProcessTrafficSnapshot {
+  seq: number;
+  timestamp: string;
+  intervalSec: number;
+  totalRxPerSec: number;
+  totalTxPerSec: number;
+  activeProcesses: number;
+  processes: ProcessTrafficItem[];
 }
 
 export type ProxyMode = string;
@@ -451,6 +733,41 @@ export interface ProxyState {
   conflictReason?: string;
 }
 
+export interface PublicWiFiReport {
+  timestamp: string;
+  interface: string;
+  ssid: string;
+  security: string;
+  securityGrade: string;
+  captivePortal: boolean;
+  portalUrl?: string;
+  portalDetail: string;
+  tlsIntercepted: boolean;
+  tlsDetail: string;
+  portMatrix: PortMatrixItem[];
+  overallGrade: string;
+  summary: string;
+  recommendations: string[];
+}
+
+export interface RFCoexReport {
+  timestamp: string;
+  status: string;
+  affected: boolean;
+  wifiBand: string;
+  noiseDbm: number;
+  snrDb: number;
+  usbDesenseSupported: boolean;
+  usbDesenseActive: boolean;
+  usb3Devices: string[];
+  bluetoothAudioInUse: boolean;
+  bluetoothPaging: boolean;
+  elevatedNoiseFloor: boolean;
+  title: string;
+  summary: string;
+  recommendations: string[];
+}
+
 export interface RootCause {
   severity: string;
   category: string;
@@ -481,6 +798,16 @@ export interface STUNLeakResult {
   systemStunServer: string;
   physicalStunIp: string;
   systemStunBlocked: boolean;
+}
+
+export interface ServiceProbeItem {
+  name: string;
+  category: string;
+  url: string;
+  status: string;
+  statusCode: number;
+  latencyMs: number;
+  detail: string;
 }
 
 export interface SignalSample {
@@ -657,6 +984,40 @@ export interface VPSNodeSpec {
   password?: string;
 }
 
+export interface WatchdogEvent {
+  id: string;
+  timestamp: string;
+  type: string;
+  severity: string;
+  title: string;
+  detail: string;
+  gatewayMs: number;
+  ispMs: number;
+  wifiBand: string;
+  wifiCh: number;
+  rssi: number;
+}
+
+export interface WatchdogOptions {
+  intervalSec: number;
+  notifyOnAlert: boolean;
+}
+
+export interface WatchdogStatus {
+  running: boolean;
+  intervalSec: number;
+  notifyOnAlert: boolean;
+  startedAt?: string;
+  checksRun: number;
+  anomalyCount: number;
+  lastCheckAt?: string;
+  lastGatewayMs: number;
+  lastIspMs: number;
+  lastOnline: boolean;
+  lastWifiInfo?: string;
+  recentEvents: WatchdogEvent[];
+}
+
 export interface WiFiReport {
   timestamp: string;
   source: string;
@@ -674,6 +1035,32 @@ export interface WiFiReport {
   scanError?: string;
 }
 
+export interface WiFiRoamEvent {
+  seq: number;
+  timestamp: string;
+  type: string;
+  severity: string;
+  detail: string;
+}
+
+export interface WiFiRoamSample {
+  seq: number;
+  timestamp: string;
+  connected: boolean;
+  ssid: string;
+  bssid: string;
+  band: string;
+  channel: number;
+  channelWidth: number;
+  rssi: number;
+  noise: number;
+  snr: number;
+  txRate: number;
+  phyMode: string;
+  stickyWarn: boolean;
+  event?: WiFiRoamEvent;
+}
+
 // ---- Services ----
 
 /** NetLensService exposes macOS network diagnostics and Wi-Fi optimization RPCs to the frontend. */
@@ -681,6 +1068,18 @@ export const NetLensService = {
   /** BenchmarkProxyPorts concurrently measures latency across physical direct, system/TUN, and local proxy ports. */
   benchmarkProxyPorts(targetURL: string, specs: ProxyPortSpec[]): Promise<ProxyPortBenchReport> {
     return call("NetLensService.BenchmarkProxyPorts", targetURL, specs);
+  },
+  /** ClearHistory removes all persisted diagnosis history entries. */
+  clearHistory(): Promise<void> {
+    return call("NetLensService.ClearHistory");
+  },
+  /** ClearWatchdogEvents clears all persisted watchdog anomaly events. */
+  clearWatchdogEvents(): Promise<WatchdogStatus> {
+    return call("NetLensService.ClearWatchdogEvents");
+  },
+  /** DeleteHistoryEntry deletes one persisted diagnosis history entry by ID. */
+  deleteHistoryEntry(id: string): Promise<HistoryEntry[]> {
+    return call("NetLensService.DeleteHistoryEntry", id);
   },
   /** DiscoverProxyPorts discovers active local HTTP/SOCKS proxy ports and listening processes. */
   discoverProxyPorts(): Promise<DiscoveredProxyPort[]> {
@@ -694,13 +1093,36 @@ export const NetLensService = {
   exportReport(markdown: string): Promise<string> {
     return call("NetLensService.ExportReport", markdown);
   },
+  /** GetHistory loads persisted diagnosis history entries (newest first). */
+  getHistory(): Promise<HistoryEntry[]> {
+    return call("NetLensService.GetHistory");
+  },
+  /** GetWatchdogStatus returns current watchdog state and persisted anomaly events. */
+  getWatchdogStatus(): Promise<WatchdogStatus> {
+    return call("NetLensService.GetWatchdogStatus");
+  },
+  /** InspectDomain inspects DNS records, TLS certificate chain, HTTP/3 support, and dual-path timings for a domain or URL. */
+  inspectDomain(target: string): Promise<DomainInspectReport> {
+    return call("NetLensService.InspectDomain", target);
+  },
   /** InspectProxy inspects current macOS proxy, TUN, VPN, and routing configuration. */
   inspectProxy(): Promise<ProxyState> {
     return call("NetLensService.InspectProxy");
   },
+  /** LabelHistoryEntry sets a custom tag/label on a persisted diagnosis history entry. */
+  labelHistoryEntry(id: string, label: string): Promise<HistoryEntry[]> {
+    return call("NetLensService.LabelHistoryEntry", id, label);
+  },
   /** ReanalyzeWiFi re-evaluates the latest Wi-Fi scan using updated channel width / DFS options without rescanning. */
   reanalyzeWiFi(opts: AnalyzeOptions): Promise<WiFiReport> {
     return call("NetLensService.ReanalyzeWiFi", opts);
+  },
+  /**
+   * RunAWDLCheck runs an A/B latency probe to check whether macOS AirDrop/AWDL off-channel switching
+   * degrades Wi-Fi stability and updates Wi-Fi channel recommendations when interference is confirmed.
+   */
+  runAWDLCheck(opts: AnalyzeOptions): Promise<AWDLCheckResult> {
+    return call("NetLensService.RunAWDLCheck", opts);
   },
   /** RunCameraGuardScan scans LAN devices, SSDP/ONVIF, camera TCP ports/banners, and optional Wi-Fi/BLE heuristics. */
   runCameraGuardScan(opts: CameraGuardOptions, progress: Channel<CameraGuardProgress>): Promise<CameraGuardReport> {
@@ -710,9 +1132,21 @@ export const NetLensService = {
   runDNSBenchmark(): Promise<DNSResult[]> {
     return call("NetLensService.RunDNSBenchmark");
   },
+  /** RunDNSSecurityCheck tests local DNS hijacking/poisoning and benchmarks DoH/DoT resolvers. */
+  runDNSSecurityCheck(): Promise<DNSSecurityReport> {
+    return call("NetLensService.RunDNSSecurityCheck");
+  },
+  /** RunEgressQualityCheck inspects proxy exit IP classification (residential vs datacenter) and key service reachability. */
+  runEgressQualityCheck(): Promise<EgressQualityReport> {
+    return call("NetLensService.RunEgressQualityCheck");
+  },
   /** RunFullDiagnosis executes Wi-Fi scanning, proxy/routing inspection, dual-path probing, DNS benchmarking, and scoring. */
   runFullDiagnosis(opts: DiagOptions, progress: Channel<DiagProgress>): Promise<FullReport> {
     return call("NetLensService.RunFullDiagnosis", opts, progress);
+  },
+  /** RunLANSpeedTest measures local LAN throughput via NetLens server, HTTP URL, or iPerf3. */
+  runLANSpeedTest(opts: LANSpeedOptions): Promise<LANSpeedReport> {
+    return call("NetLensService.RunLANSpeedTest", opts);
   },
   /** RunLeakTest runs DNS leak, native UDP STUN leak, and IPv6 bypass leak checks. */
   runLeakTest(): Promise<LeakReport> {
@@ -725,6 +1159,14 @@ export const NetLensService = {
   /** RunMTUTest probes Path MTU and checks for PMTUD blackholes along the physical interface. */
   runMTUTest(target: string): Promise<MTUReport> {
     return call("NetLensService.RunMTUTest", target);
+  },
+  /** RunNATTest probes physical STUN mapping behavior, Double NAT, and CGNAT detection. */
+  runNATTest(): Promise<NATReport> {
+    return call("NetLensService.RunNATTest");
+  },
+  /** RunPublicWiFiCheck checks Captive Portal, Wi-Fi encryption, TLS MITM, and outbound firewall ports over the physical interface. */
+  runPublicWiFiCheck(): Promise<PublicWiFiReport> {
+    return call("NetLensService.RunPublicWiFiCheck");
   },
   /** RunSpeedTest runs Apple networkQuality (or IP_BOUND_IF physical bypass speed test). */
   runSpeedTest(bypassProxy: boolean): Promise<SpeedResult> {
@@ -746,13 +1188,45 @@ export const NetLensService = {
   startJitterMonitor(durationSec: number, ch: Channel<JitterSample>): Promise<void> {
     return call("NetLensService.StartJitterMonitor", durationSec, ch);
   },
+  /** StartLANSpeedServer starts the built-in lightweight HTTP LAN speed test server on the given port. */
+  startLANSpeedServer(port: number): Promise<LANSpeedServerInfo> {
+    return call("NetLensService.StartLANSpeedServer", port);
+  },
   /** StartSignalTrack streams live Wi-Fi AP or BLE peripheral RSSI samples for proximity tracking. */
   startSignalTrack(req: SignalTrackRequest, ch: Channel<SignalSample>): Promise<void> {
     return call("NetLensService.StartSignalTrack", req, ch);
   },
+  /** StartTrafficMonitor streams 2-second per-process external traffic rates and active connection counts. */
+  startTrafficMonitor(durationSec: number, ch: Channel<ProcessTrafficSnapshot>): Promise<void> {
+    return call("NetLensService.StartTrafficMonitor", durationSec, ch);
+  },
+  /** StartWatchdog starts the lightweight background anomaly watchdog loop. */
+  startWatchdog(opts: WatchdogOptions): Promise<WatchdogStatus> {
+    return call("NetLensService.StartWatchdog", opts);
+  },
+  /** StartWiFiRoamMonitor streams 1.5s live current-interface Wi-Fi telemetry for roaming and room walk tests. */
+  startWiFiRoamMonitor(durationSec: number, ch: Channel<WiFiRoamSample>): Promise<void> {
+    return call("NetLensService.StartWiFiRoamMonitor", durationSec, ch);
+  },
+  /** StopLANSpeedServer stops the built-in HTTP LAN speed test server. */
+  stopLANSpeedServer(): Promise<LANSpeedServerInfo> {
+    return call("NetLensService.StopLANSpeedServer");
+  },
   /** StopSignalTrack cancels any active Wi-Fi/BLE RSSI signal tracking session. */
   stopSignalTrack(): Promise<void> {
     return call("NetLensService.StopSignalTrack");
+  },
+  /** StopTrafficMonitor stops any active per-process traffic monitor session. */
+  stopTrafficMonitor(): Promise<void> {
+    return call("NetLensService.StopTrafficMonitor");
+  },
+  /** StopWatchdog stops the active background anomaly watchdog loop. */
+  stopWatchdog(): Promise<WatchdogStatus> {
+    return call("NetLensService.StopWatchdog");
+  },
+  /** StopWiFiRoamMonitor stops any active Wi-Fi roaming monitor session. */
+  stopWiFiRoamMonitor(): Promise<void> {
+    return call("NetLensService.StopWiFiRoamMonitor");
   },
 } as const;
 
@@ -762,4 +1236,6 @@ export const NetLensService = {
 export const events = {
   /** MenuAction notifies the active window when a menu item shortcut is triggered. */
   menuAction: event<string>("menu-action"),
+  /** WatchdogUpdate streams background anomaly watchdog status snapshots to the active window. */
+  watchdogUpdate: event<WatchdogStatus>("watchdog-update"),
 } as const;

@@ -1,4 +1,4 @@
-import type { LeakReport } from "../mygo";
+import type { EgressQualityReport, LeakReport } from "../mygo";
 import { esc, fmtTime } from "./helpers";
 import { UI_ICONS } from "./icons";
 
@@ -14,6 +14,8 @@ export interface PrivacyViewState {
   running: boolean;
   report: LeakReport | null;
   webrtc: BrowserWebRTCResult | null;
+  egressRunning: boolean;
+  egressReport: EgressQualityReport | null;
 }
 
 /**
@@ -131,10 +133,72 @@ function statusBadge(status: string): { cls: string; text: string } {
   }
 }
 
+function renderEgressQualityCard(state: PrivacyViewState): string {
+  const eq = state.egressReport;
+  const ipBadgeCls = eq?.ipType === "residential" ? "ok" : eq?.ipType === "datacenter" ? "warn" : "muted";
+  return `
+    <div class="card section-gap">
+      <div class="card-header">
+        <div>
+          <h3 class="card-title">出口 IP 纯净度与常用服务可达性矩阵</h3>
+          <p class="card-desc">识别当前出口属于原生家宽或机房云主机 IP，并实测 Cloudflare、Google、GitHub、OpenAI、Claude、YouTube 与 Netflix 的可用性与风控拦截情况。</p>
+        </div>
+        <button class="btn btn-sm" id="btn-run-egress" ${state.egressRunning ? "disabled" : ""}>
+          ${state.egressRunning ? "检测中…" : eq ? "重新检测出口质量" : "检测出口与服务可用性"}
+        </button>
+      </div>
+      ${
+        !eq
+          ? `<div class="empty-state" style="padding:20px 12px;">${state.egressRunning ? "正在并发探测出口 ASN 归属与 7 项核心服务可达性…" : "点击右上角按钮排查代理出口是否被 AI/流媒体风控拦截"}</div>`
+          : `
+        <div class="notice-banner ${eq.restrictedCount > 0 ? "warn" : ""}" style="margin-bottom:12px;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="badge ${ipBadgeCls}">${esc(eq.ipTypeLabel)}</span>
+            ${eq.cloudflareColo ? `<span class="badge accent">CF 节点 ${esc(eq.cloudflareColo)}${eq.cloudflareLoc ? ` (${esc(eq.cloudflareLoc)})` : ""}</span>` : ""}
+            <strong>${esc(eq.summary)}</strong>
+          </div>
+          <span class="mono" style="font-size:11.5px;color:var(--text-muted);">${esc(fmtTime(eq.timestamp))}</span>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>服务名称</th>
+                <th>类别</th>
+                <th>状态</th>
+                <th class="num-col">响应耗时</th>
+                <th>探测详情</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${eq.services
+                .map(
+                  (s) => `
+                <tr>
+                  <td><strong>${esc(s.name)}</strong></td>
+                  <td><span class="badge muted">${esc(s.category.toUpperCase())}</span></td>
+                  <td><span class="badge ${s.status === "reachable" ? "ok" : s.status === "restricted" ? "warn" : "danger"}">${s.status === "reachable" ? "可用" : s.status === "restricted" ? "受限/风控" : "不可达"}</span></td>
+                  <td class="num-col">${s.latencyMs > 0 ? `${s.latencyMs.toFixed(0)} ms` : "-"}</td>
+                  <td style="color:var(--text-secondary);">${esc(s.detail)}</td>
+                </tr>
+              `,
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+      `
+      }
+    </div>
+  `;
+}
+
 export function renderPrivacyView(
   container: HTMLElement,
   state: PrivacyViewState,
   onRunLeakTest: () => void,
+  onRunEgressCheck?: () => void,
 ): void {
   const r = state.report;
   const rtc = state.webrtc;
@@ -155,8 +219,10 @@ export function renderPrivacyView(
           ${state.running ? "正在并发探测出口 IPv4/IPv6、EDNS 递归节点、原生 UDP STUN 与浏览器 WebRTC ICE…" : "点击右上角按钮开始检测。"}
         </div>
       </div>
+      ${renderEgressQualityCard(state)}
     `;
     container.querySelector("#btn-run-leak")?.addEventListener("click", onRunLeakTest);
+    container.querySelector("#btn-run-egress")?.addEventListener("click", () => onRunEgressCheck?.());
     return;
   }
 
@@ -350,7 +416,9 @@ export function renderPrivacyView(
     `
         : ""
     }
+    ${renderEgressQualityCard(state)}
   `;
 
   container.querySelector("#btn-run-leak")?.addEventListener("click", onRunLeakTest);
+  container.querySelector("#btn-run-egress")?.addEventListener("click", () => onRunEgressCheck?.());
 }

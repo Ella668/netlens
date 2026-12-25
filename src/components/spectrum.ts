@@ -156,6 +156,18 @@ export function renderSpectrumChart(
       </g>`;
     legendX += lw + 10;
   }
+  if (selectedBand === "5GHz" && analysis.awdlRecommended) {
+    const awdlCh = candidates.find((c) => c.awdlPreferred)?.channel ?? 149;
+    const label = `隔空投送同频: Ch ${awdlCh}`;
+    const lw = label.length * 7.4 + 28;
+    legendSVG += `
+      <g transform="translate(${legendX}, 10)">
+        <rect width="${lw.toFixed(0)}" height="22" rx="11" fill="rgba(167, 139, 250, 0.14)" stroke="#a78bfa" stroke-width="1" />
+        <circle cx="12" cy="11" r="4" fill="#a78bfa" />
+        <text x="21" y="14.5" font-size="10.5" font-weight="650" fill="#a78bfa">${esc(label)}</text>
+      </g>`;
+    legendX += lw + 10;
+  }
   legendSVG += `
     <text x="${width - padR}" y="25" text-anchor="end" font-size="10.5" fill="currentColor" opacity="0.55">
       悬停任意波形查看热点详情

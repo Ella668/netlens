@@ -6,6 +6,7 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -29,6 +30,11 @@ func PhysicalDialer(ifName string, timeout time.Duration, directDNSServer string
 	ctrl := func(network, address string, c syscall.RawConn) error {
 		if ifIdx <= 0 {
 			return nil
+		}
+		if host, _, splitErr := net.SplitHostPort(address); splitErr == nil {
+			if ip := net.ParseIP(host); (ip != nil && ip.IsLoopback()) || strings.EqualFold(host, "localhost") {
+				return nil
+			}
 		}
 		var sockErr error
 		if err := c.Control(func(fd uintptr) {

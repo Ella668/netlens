@@ -199,6 +199,8 @@ export function renderOverview(
             <span class="badge purple">${esc(diag.proxy.modeLabel)}</span>
             ${diag.proxy.fakeIcmpDetected ? `<span class="badge accent">已识别 Fake-ICMP</span>` : ""}
             ${diag.proxy.fakeIpDetected ? `<span class="badge accent">Fake-IP DNS</span>` : ""}
+            ${diag.awdl?.affected ? `<span class="badge warn">隔空投送信道冲突</span>` : ""}
+            ${diag.rfCoex?.affected ? `<span class="badge warn">2.4GHz 射频共存干扰</span>` : ""}
             ${wifi.locationRedacted ? `<span class="badge muted">隐私模式 (SSID 隐藏)</span>` : ""}
           </div>
           <h3 class="card-title" style="font-size:15px;">${esc(diag.rootCause.title)}</h3>

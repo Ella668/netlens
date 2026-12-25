@@ -10,7 +10,7 @@ import (
 
 // Evaluate scores all diagnostic dimensions, attributes the root cause, and generates actionable optimization advice.
 func Evaluate(wifiRep wifi.WiFiReport, diag DiagReport) (HealthScores, RootCause, []AdviceItem) {
-	wifiScore := scoreWiFi(wifiRep)
+	wifiScore := scoreWiFi(wifiRep, diag.AWDL, diag.RFCoex)
 	lanISPScore := scoreLANAndISP(diag)
 	proxyScore, hasProxy := scoreProxy(diag)
 	dnsScore := scoreDNS(diag)
@@ -45,7 +45,7 @@ func Evaluate(wifiRep wifi.WiFiReport, diag DiagReport) (HealthScores, RootCause
 	return scores, root, advice
 }
 
-func scoreWiFi(w wifi.WiFiReport) int {
+func scoreWiFi(w wifi.WiFiReport, awdl *AWDLReport, rfCoex *RFCoexReport) int {
 	if !w.Interface.PowerOn || !w.Interface.Connected {
 		return 20
 	}
@@ -80,7 +80,18 @@ func scoreWiFi(w wifi.WiFiReport) int {
 		}
 	}
 
-	return clampInt(int(math.Round(float64(sigScore)*0.55+float64(chScore)*0.45)), 0, 100)
+	score := int(math.Round(float64(sigScore)*0.55 + float64(chScore)*0.45))
+	if awdl != nil && awdl.Affected {
+		if awdl.ImpactLevel == "significant" {
+			score -= 15
+		} else {
+			score -= 8
+		}
+	}
+	if rfCoex != nil && rfCoex.Affected {
+		score -= 8
+	}
+	return clampInt(score, 0, 100)
 }
 
 func scoreLANAndISP(d DiagReport) int {
@@ -323,6 +334,37 @@ func buildAdvice(w wifi.WiFiReport, d DiagReport, scores HealthScores) []AdviceI
 	}
 
 	// 6. Wi-Fi band & channel optimization
+	awdlHandles5GSwitch := d.AWDL != nil && d.AWDL.Affected && w.Band5.AWDLRecommended
+	if d.AWDL != nil && d.AWDL.Affected {
+		recCh := d.AWDL.RecommendedChannel
+		if recCh == 0 {
+			recCh = d.AWDL.AWDLSocialChannel
+		}
+		recW := w.Band5.AWDLRecommendedWidth
+		if recW == 0 {
+			recW = maxInt(w.Band5.TargetWidth, 80)
+		}
+		awdlTitle := fmt.Sprintf("隔空投送 (AWDL) 切频影响 Wi-Fi，建议改用 5GHz 信道 %d（%dMHz）", recCh, recW)
+		if !w.Band5.AWDLRecommended {
+			awdlTitle = fmt.Sprintf("隔空投送 (AWDL) 切频影响 Wi-Fi，但信道 %d 当前极为拥挤", recCh)
+		}
+		awdlDesc := d.AWDL.Summary
+		if w.Band5.AWDLCoChannelNote != "" {
+			awdlDesc = fmt.Sprintf("A/B 实测延迟均值 %.1f→%.1f ms（P95 %.1f→%.1f ms，尖峰 %.0f%%）。%s",
+				d.AWDL.Baseline.AvgMs, d.AWDL.Active.AvgMs, d.AWDL.Baseline.P95Ms, d.AWDL.Active.P95Ms, d.AWDL.Active.SpikeRatePct, w.Band5.AWDLCoChannelNote)
+		}
+		items = append(items, AdviceItem{
+			ID:          "awdl_channel_conflict",
+			Severity:    "warning",
+			Category:    "wifi",
+			Title:       awdlTitle,
+			Description: awdlDesc,
+			ActionID:    "open_router",
+			ActionLabel: "打开路由器管理页",
+			ActionParam: d.Proxy.Routing.PhysicalGateway,
+		})
+	}
+
 	if w.Interface.Connected {
 		if w.Interface.Band == "2.4GHz" && w.Interface.RSSI >= -70 && w.Band5.BestScore >= 75 {
 			items = append(items, AdviceItem{
@@ -335,7 +377,7 @@ func buildAdvice(w wifi.WiFiReport, d DiagReport, scores HealthScores) []AdviceI
 				ActionLabel: "打开路由器管理页",
 				ActionParam: d.Proxy.Routing.PhysicalGateway,
 			})
-		} else if w.Interface.Band == "5GHz" && w.Band5.ShouldSwitch {
+		} else if w.Interface.Band == "5GHz" && w.Band5.ShouldSwitch && !awdlHandles5GSwitch {
 			title5G := fmt.Sprintf("5GHz 信道 %d 存在同频/邻频重叠，建议改为信道 %d", w.Band5.CurrentChannel, w.Band5.BestChannel)
 			if w.Band5.InterferenceReduction == 0 && w.Band5.CurrentWidth > 0 && w.Band5.CurrentWidth < w.Band5.TargetWidth {
 				title5G = fmt.Sprintf("5GHz 信道 %d 仅支持 %dMHz 频宽，建议改用信道 %d（%dMHz）", w.Band5.CurrentChannel, w.Band5.CurrentWidth, w.Band5.BestChannel, w.Band5.TargetWidth)
@@ -372,6 +414,18 @@ func buildAdvice(w wifi.WiFiReport, d DiagReport, scores HealthScores) []AdviceI
 				Description: "弱信号会迫使网卡降低 MCS 调制阶数并频繁重传，导致游戏跳 Ping 或视频缓冲。建议调整路由器天线朝向、减少隔墙或增加 Mesh 子节点。",
 			})
 		}
+	}
+
+	if d.RFCoex != nil && d.RFCoex.Affected {
+		items = append(items, AdviceItem{
+			ID:          "rf_coex_24g",
+			Severity:    "warning",
+			Category:    "wifi",
+			Title:       d.RFCoex.Title,
+			Description: d.RFCoex.Summary,
+			ActionID:    "open_wifi_settings",
+			ActionLabel: "打开 Wi-Fi 设置",
+		})
 	}
 
 	// 7. Location permission notice for full SSID/BSSID visibility
@@ -513,7 +567,19 @@ func FormatMarkdownReport(rep FullReport) string {
 		fallbackStr(w.Interface.Band, "-"), w.Interface.Channel, w.Interface.ChannelWidth,
 		w.Interface.RSSI, w.Interface.Noise, w.Interface.SNR, w.Interface.TxRate, w.LinkRating)
 	fmt.Fprintf(&b, "- **2.4GHz 最优推荐**: 信道 **%d** (评分 %d/100) — %s\n", w.Band24.BestChannel, w.Band24.BestScore, w.Band24.Summary)
-	fmt.Fprintf(&b, "- **5GHz 最优推荐 (%dMHz)**: 信道 **%d** (评分 %d/100) — %s\n\n", w.Band5.TargetWidth, w.Band5.BestChannel, w.Band5.BestScore, w.Band5.Summary)
+	fmt.Fprintf(&b, "- **5GHz 最优推荐 (%dMHz)**: 信道 **%d** (评分 %d/100) — %s\n", w.Band5.TargetWidth, w.Band5.BestChannel, w.Band5.BestScore, w.Band5.Summary)
+	if d.AWDL != nil {
+		if d.AWDL.Baseline.Sent > 0 {
+			fmt.Fprintf(&b, "- **隔空投送 (AWDL) 干扰检测**: %s（静默均值 %.1f ms → 活跃 %.1f ms，P95 %.1f → %.1f ms，尖峰 %.0f%%）\n",
+				d.AWDL.Title, d.AWDL.Baseline.AvgMs, d.AWDL.Active.AvgMs, d.AWDL.Baseline.P95Ms, d.AWDL.Active.P95Ms, d.AWDL.Active.SpikeRatePct)
+		} else {
+			fmt.Fprintf(&b, "- **隔空投送 (AWDL) 干扰检测**: %s\n", d.AWDL.Title)
+		}
+	}
+	if d.RFCoex != nil && d.RFCoex.Affected {
+		fmt.Fprintf(&b, "- **USB 3.0 / 蓝牙射频共存**: %s — %s\n", d.RFCoex.Title, d.RFCoex.Summary)
+	}
+	fmt.Fprintf(&b, "\n")
 
 	fmt.Fprintf(&b, "## 4. DNS 测速结果 (物理直连 UDP/53)\n\n")
 	fmt.Fprintf(&b, "| DNS 名称 | 服务器 | 延迟 (ms) | 解析结果 |\n|---|---|---:|---|\n")
@@ -544,6 +610,13 @@ func clampInt(v, lo, hi int) int {
 
 func minInt(a, b int) int {
 	if a < b {
+		return a
+	}
+	return b
+}
+
+func maxInt(a, b int) int {
+	if a > b {
 		return a
 	}
 	return b

@@ -3,7 +3,7 @@ import { defineConfig } from "mygo-cli";
 export default defineConfig({
   name: "NetLens",
   identifier: "local.netlens",
-  version: "1.1.0",
+  version: "1.2.0",
   copyright: "© 2026 NetLens",
   devUrl: "http://localhost:5173",
   devCommand: "bun run dev:web",

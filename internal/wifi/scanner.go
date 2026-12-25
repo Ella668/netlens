@@ -121,6 +121,39 @@ func Scan(ctx context.Context) (RawScan, error) {
 	return raw, nil
 }
 
+// ReadCurrentInterface queries only the active Wi-Fi association (no neighbor scan) for low-latency roaming polling.
+func ReadCurrentInterface(ctx context.Context) (InterfaceInfo, error) {
+	qCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+
+	if binPath, err := FindHelper(); err == nil {
+		out, err := runHelperCmd(qCtx, binPath, "--current-only")
+		if err == nil {
+			var payload helperPayload
+			if uerr := json.Unmarshal(out, &payload); uerr == nil && payload.Interface != nil {
+				iface := *payload.Interface
+				if iface.RSSI != 0 && iface.Noise != 0 {
+					iface.SNR = iface.RSSI - iface.Noise
+				}
+				if iface.ChannelWidth == 0 && iface.Connected {
+					iface.ChannelWidth = 20
+				}
+				if iface.CountryCode == "" {
+					iface.CountryCode = "CN"
+				}
+				return iface, nil
+			}
+		}
+	}
+
+	sp, err := querySystemProfiler(qCtx)
+	if err != nil {
+		return InterfaceInfo{}, err
+	}
+	finalizeRawScan(&sp)
+	return sp.Interface, nil
+}
+
 func runHelperCmd(ctx context.Context, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

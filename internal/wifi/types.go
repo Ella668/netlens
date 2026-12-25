@@ -53,48 +53,53 @@ type NetworkAP struct {
 
 // AnalyzeOptions configures Wi-Fi channel scoring and recommendation preferences.
 type AnalyzeOptions struct {
-	TargetWidth5G    int  `json:"targetWidth5G"` // 20, 40, 80, 160 (0 = auto/current or 80)
-	IncludeDFS       bool `json:"includeDFS"`
-	MeshRepeaterMode bool `json:"meshRepeaterMode"`
+	TargetWidth5G     int  `json:"targetWidth5G"` // 20, 40, 80, 160 (0 = auto/current or 80)
+	IncludeDFS        bool `json:"includeDFS"`
+	MeshRepeaterMode  bool `json:"meshRepeaterMode"`
+	PreferAWDLChannel int  `json:"preferAwdlChannel,omitempty"`
 }
 
 // ChannelScore represents the interference evaluation for a candidate channel.
 type ChannelScore struct {
-	Channel       int     `json:"channel"`
-	Band          string  `json:"band"`
-	Width         int     `json:"width"`
-	CenterFreqMHz int     `json:"centerFreqMHz"`
-	LowFreqMHz    int     `json:"lowFreqMHz"`
-	HighFreqMHz   int     `json:"highFreqMHz"`
-	Score         int     `json:"score"` // 0-100 cleanliness score (100 = completely clean)
+	Channel        int     `json:"channel"`
+	Band           string  `json:"band"`
+	Width          int     `json:"width"`
+	CenterFreqMHz  int     `json:"centerFreqMHz"`
+	LowFreqMHz     int     `json:"lowFreqMHz"`
+	HighFreqMHz    int     `json:"highFreqMHz"`
+	Score          int     `json:"score"` // 0-100 cleanliness score (100 = completely clean)
 	CoChannelAPs   int     `json:"coChannelAPs"`
 	OverlapAPs     int     `json:"overlapAPs"`
 	MeshSiblingAPs int     `json:"meshSiblingAPs"`
 	MaxRSSI        int     `json:"maxRssi"` // strongest interfering AP RSSI (-100 if none)
-	Interference  float64 `json:"interference"`
-	IsDFS         bool    `json:"isDfs"`
-	IsCanonical   bool    `json:"isCanonical"` // 1, 6, 11 for 2.4GHz
-	IsCurrent     bool    `json:"isCurrent"`
-	Recommended   bool    `json:"recommended"`
-	Note          string  `json:"note"`
+	Interference   float64 `json:"interference"`
+	IsDFS          bool    `json:"isDfs"`
+	IsCanonical    bool    `json:"isCanonical"` // 1, 6, 11 for 2.4GHz
+	IsCurrent      bool    `json:"isCurrent"`
+	Recommended    bool    `json:"recommended"`
+	AWDLPreferred  bool    `json:"awdlPreferred,omitempty"`
+	Note           string  `json:"note"`
 }
 
 // BandAnalysis summarizes all candidate channels and top recommendations for one band.
 type BandAnalysis struct {
-	Band                   string         `json:"band"`
-	TargetWidth            int            `json:"targetWidth"`
-	APCount                int            `json:"apCount"`
-	MeshSiblingCount       int            `json:"meshSiblingCount"`
-	CurrentChannel         int            `json:"currentChannel"`
-	CurrentWidth           int            `json:"currentWidth"`
-	CurrentScore           int            `json:"currentScore"`
-	BestChannel            int            `json:"bestChannel"`
-	BestScore              int            `json:"bestScore"`
-	InterferenceReduction  int            `json:"interferenceReduction"` // percentage 0-100
-	ShouldSwitch           bool           `json:"shouldSwitch"`
-	Summary                string         `json:"summary"`
-	Candidates             []ChannelScore `json:"candidates"`
-	TopRecommendations     []ChannelScore `json:"topRecommendations"`
+	Band                  string         `json:"band"`
+	TargetWidth           int            `json:"targetWidth"`
+	APCount               int            `json:"apCount"`
+	MeshSiblingCount      int            `json:"meshSiblingCount"`
+	CurrentChannel        int            `json:"currentChannel"`
+	CurrentWidth          int            `json:"currentWidth"`
+	CurrentScore          int            `json:"currentScore"`
+	BestChannel           int            `json:"bestChannel"`
+	BestScore             int            `json:"bestScore"`
+	InterferenceReduction int            `json:"interferenceReduction"` // percentage 0-100
+	ShouldSwitch          bool           `json:"shouldSwitch"`
+	AWDLRecommended       bool           `json:"awdlRecommended,omitempty"`
+	AWDLRecommendedWidth  int            `json:"awdlRecommendedWidth,omitempty"`
+	AWDLCoChannelNote     string         `json:"awdlCoChannelNote,omitempty"`
+	Summary               string         `json:"summary"`
+	Candidates            []ChannelScore `json:"candidates"`
+	TopRecommendations    []ChannelScore `json:"topRecommendations"`
 }
 
 // RawScan holds the raw scan output so AnalyzeOptions can be re-evaluated without re-scanning.

@@ -1,8 +1,17 @@
-import type { SpeedResult, VPSBenchOptions, VPSBenchProgress, VPSBenchReport, VPSNodeSpec } from "../mygo";
+import type {
+  LANSpeedOptions,
+  LANSpeedReport,
+  LANSpeedServerInfo,
+  SpeedResult,
+  VPSBenchOptions,
+  VPSBenchProgress,
+  VPSBenchReport,
+  VPSNodeSpec,
+} from "../mygo";
 import { esc, fmtMs, fmtTime } from "./helpers";
 import { UI_ICONS } from "./icons";
 
-export type SpeedSubTab = "nq" | "vps";
+export type SpeedSubTab = "nq" | "vps" | "lan";
 
 export interface SpeedViewState {
   subTab: SpeedSubTab;
@@ -17,6 +26,12 @@ export interface SpeedViewState {
   vpsRunning: boolean;
   vpsProgress: VPSBenchProgress;
   vpsReport: VPSBenchReport | null;
+  // LAN internal throughput
+  lanServerPort: number;
+  lanServerInfo: LANSpeedServerInfo | null;
+  lanOptions: LANSpeedOptions;
+  lanRunning: boolean;
+  lanReport: LANSpeedReport | null;
 }
 
 export interface SpeedViewHandlers {
@@ -32,6 +47,9 @@ export interface SpeedViewHandlers {
   onUpdateVPSOptions: (patch: Partial<Omit<VPSBenchOptions, "nodes">>) => void;
   onCopyVPSMarkdown: () => void;
   onExportVPSMarkdown: () => void;
+  onStartLANServer: (port: number) => void;
+  onStopLANServer: () => void;
+  onRunLANSpeed: (opts: LANSpeedOptions) => void;
 }
 
 const NODE_COLORS = ["#3b82f6", "#22c55e", "#f59e0b", "#a78bfa", "#ec4899", "#06b6d4"];
@@ -511,15 +529,147 @@ function renderVPSBenchSubView(container: HTMLElement, state: SpeedViewState, h:
   });
 }
 
+function renderLANSpeedSubView(container: HTMLElement, state: SpeedViewState, h: SpeedViewHandlers): void {
+  const srv = state.lanServerInfo;
+  const rep = state.lanReport;
+
+  container.innerHTML = `
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3 class="card-title">1. 本机内置局域网测速服务端</h3>
+            <p class="card-desc">零依赖开启轻量 HTTP 测速服务（/ping, /download, /upload），供另一台电脑或本机回环直连测速，不走外网宽带。</p>
+          </div>
+          <span class="badge ${srv?.running ? "ok" : "muted"}">${srv?.running ? `监听中 :${srv.port}` : "未启动"}</span>
+        </div>
+
+        <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap;">
+          <input class="input" id="inp-lan-srv-port" type="number" min="1024" max="65535" value="${state.lanServerPort}" style="width:110px;" ${srv?.running ? "disabled" : ""} />
+          ${
+            srv?.running
+              ? `<button class="btn btn-sm" id="btn-stop-lan-srv" style="border-color:var(--danger);color:var(--danger);">停止服务端</button>`
+              : `<button class="btn btn-primary btn-sm" id="btn-start-lan-srv">启动内置服务端</button>`
+          }
+        </div>
+        ${
+          srv?.error
+            ? `<div class="notice-banner warn"><span>${esc(srv.error)}</span></div>`
+            : srv?.running
+              ? `
+            <div style="font-size:12px;color:var(--text-secondary);">
+              <div style="margin-bottom:4px;">可用接入地址（可在同局域网另一台设备打开 NetLens 填入以下地址）：</div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                ${srv.urls.map((u) => `<button class="btn btn-sm lan-fill-url" data-url="${esc(u)}">${esc(u)}</button>`).join("")}
+              </div>
+            </div>
+          `
+              : `<div style="font-size:12px;color:var(--text-muted);">提示：点击「启动内置服务端」后，点击生成的局域网 URL 即可快速填入右侧测试目标。</div>`
+        }
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3 class="card-title">2. 发起内网真实吞吐测速（区分 Wi-Fi 瓶颈与宽带瓶颈）</h3>
+            <p class="card-desc">强制经物理网卡直连局域网目标，绕过代理/TUN 并计算相对于当前 Wi-Fi PHY 协商速率的实际无线效率。</p>
+          </div>
+          <button class="btn btn-primary btn-sm" id="btn-run-lan-speed" ${state.lanRunning ? "disabled" : ""}>
+            ${state.lanRunning ? "内网测速中…" : "开始内网测速"}
+          </button>
+        </div>
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+          <select class="select" id="sel-lan-mode">
+            <option value="netlens" ${state.lanOptions.mode === "netlens" ? "selected" : ""}>NetLens 内置服务端</option>
+            <option value="http_url" ${state.lanOptions.mode === "http_url" ? "selected" : ""}>局域网 HTTP 文件 URL (NAS/路由)</option>
+            <option value="iperf3" ${state.lanOptions.mode === "iperf3" ? "selected" : ""}>iPerf3 客户端</option>
+          </select>
+          <input class="input" id="inp-lan-target" value="${esc(state.lanOptions.target)}" placeholder="192.168.50.10:18999 或 http://..." style="flex:1;min-width:190px;" />
+          <select class="select" id="sel-lan-dur">
+            ${[3, 5, 8].map((d) => `<option value="${d}" ${state.lanOptions.durationSec === d ? "selected" : ""}>${d} 秒</option>`).join("")}
+          </select>
+        </div>
+      </div>
+    </div>
+
+    ${
+      rep
+        ? `
+      <div class="card section-gap">
+        <div class="card-header">
+          <div>
+            <h3 class="card-title">局域网测速结果 (${esc(rep.target)})</h3>
+            <p class="card-desc">${esc(rep.error || rep.summary)}</p>
+          </div>
+          <span class="mono" style="font-size:11.5px;color:var(--text-muted);">${esc(fmtTime(rep.timestamp))}</span>
+        </div>
+        ${
+          rep.error
+            ? `<div class="notice-banner warn"><span>${esc(rep.error)}</span></div>`
+            : `
+          <div class="grid-4">
+            <div class="kpi-card-nested">
+              <div class="kpi-head"><span>内网下行吞吐</span></div>
+              <div class="kpi-main"><span class="kpi-value" style="font-size:22px;color:var(--ok);">${rep.downloadMbps.toFixed(1)}</span><span class="kpi-unit">Mbps</span></div>
+            </div>
+            <div class="kpi-card-nested">
+              <div class="kpi-head"><span>内网上行吞吐</span></div>
+              <div class="kpi-main"><span class="kpi-value" style="font-size:22px;color:var(--accent-text);">${rep.uploadMbps > 0 ? rep.uploadMbps.toFixed(1) : "-"}</span>${rep.uploadMbps > 0 ? `<span class="kpi-unit">Mbps</span>` : ""}</div>
+            </div>
+            <div class="kpi-card-nested">
+              <div class="kpi-head"><span>内网 RTT 延迟</span></div>
+              <div class="kpi-main"><span class="kpi-value" style="font-size:22px;">${rep.rttMs > 0 ? rep.rttMs.toFixed(1) : "-"}</span>${rep.rttMs > 0 ? `<span class="kpi-unit">ms</span>` : ""}</div>
+            </div>
+            <div class="kpi-card-nested">
+              <div class="kpi-head"><span>Wi-Fi PHY 实测效率</span></div>
+              <div class="kpi-main"><span class="kpi-value" style="font-size:22px;color:var(--purple);">${rep.efficiencyPct > 0 ? rep.efficiencyPct.toFixed(0) : "-"}</span>${rep.efficiencyPct > 0 ? `<span class="kpi-unit">%</span>` : ""}</div>
+              <div class="subscore-meta">协商速率 ${rep.wifiTxRateMbps > 0 ? `${rep.wifiTxRateMbps.toFixed(0)} Mbps` : "非 Wi-Fi"}</div>
+            </div>
+          </div>
+        `
+        }
+      </div>
+    `
+        : ""
+    }
+  `;
+
+  container.querySelector("#btn-start-lan-srv")?.addEventListener("click", () => {
+    const port = Number(container.querySelector<HTMLInputElement>("#inp-lan-srv-port")?.value || 18999);
+    h.onStartLANServer(port);
+  });
+  container.querySelector("#btn-stop-lan-srv")?.addEventListener("click", h.onStopLANServer);
+  const inpTarget = container.querySelector<HTMLInputElement>("#inp-lan-target");
+  container.querySelectorAll<HTMLButtonElement>(".lan-fill-url").forEach((b) => {
+    b.addEventListener("click", () => {
+      if (inpTarget && b.dataset.url) inpTarget.value = b.dataset.url;
+    });
+  });
+  container.querySelector("#btn-run-lan-speed")?.addEventListener("click", () => {
+    const mode = container.querySelector<HTMLSelectElement>("#sel-lan-mode")?.value || "netlens";
+    const target = inpTarget?.value.trim() || "";
+    const durationSec = Number(container.querySelector<HTMLSelectElement>("#sel-lan-dur")?.value || 5);
+    h.onRunLANSpeed({ mode, target, durationSec, streams: 2 });
+  });
+}
+
 export function renderSpeedView(container: HTMLElement, state: SpeedViewState, h: SpeedViewHandlers): void {
   const switcherHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;flex-wrap:wrap;gap:10px;">
       <div class="segmented" id="speed-subtabs">
         <button class="seg-btn ${state.subTab === "nq" ? "active" : ""}" data-sub="nq">宽带与缓冲膨胀</button>
         <button class="seg-btn ${state.subTab === "vps" ? "active" : ""}" data-sub="vps">VPS 节点对比测速</button>
+        <button class="seg-btn ${state.subTab === "lan" ? "active" : ""}" data-sub="lan">局域网内网测速</button>
       </div>
       <span style="font-size:12px;color:var(--text-muted);">
-        ${state.subTab === "nq" ? "Apple networkQuality RPM 与物理直连对照" : "多台 VPS 物理网卡旁路直测（Ping / TCP / 持续吞吐 / 稳定性）"}
+        ${
+          state.subTab === "nq"
+            ? "Apple networkQuality RPM 与物理直连对照"
+            : state.subTab === "vps"
+              ? "多台 VPS 物理网卡旁路直测（Ping / TCP / 持续吞吐 / 稳定性）"
+              : "内置局域网测速服务端 & Wi-Fi 真实吞吐效率验证"
+        }
       </span>
     </div>
   `;
@@ -528,6 +678,10 @@ export function renderSpeedView(container: HTMLElement, state: SpeedViewState, h
     container.innerHTML = `${switcherHTML}<div id="speed-vps-mount"></div>`;
     const mount = container.querySelector<HTMLElement>("#speed-vps-mount");
     if (mount) renderVPSBenchSubView(mount, state, h);
+  } else if (state.subTab === "lan") {
+    container.innerHTML = `${switcherHTML}<div id="speed-lan-mount"></div>`;
+    const mount = container.querySelector<HTMLElement>("#speed-lan-mount");
+    if (mount) renderLANSpeedSubView(mount, state, h);
   } else {
     container.innerHTML = `
       ${switcherHTML}
